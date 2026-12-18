@@ -41,6 +41,9 @@ final class Agenda: ObservableObject {
     @Published private(set) var reminders: [Item] = []
     @Published private(set) var eventsDenied = false
     @Published private(set) var remindersDenied = false
+    /// calendarIdentifiers the user turned off; new Calendars stay visible.
+    /// shortcut: identifiers may change after an Account re-sync and the Calendar reappears; add a title fallback if users hit it.
+    @Published private(set) var hiddenCalendars: [String] = UserDefaults.standard.stringArray(forKey: "hiddenCalendars") ?? []
     private(set) var store = EKEventStore()
     private var askedEvents = false
     private var askedReminders = false
@@ -76,10 +79,20 @@ final class Agenda: ObservableObject {
         if reminders, access(.reminder, ask: ask) { Task { await readReminders() } }
     }
 
+    /// Saves the choice and rereads events at once, past the `refresh` throttle.
+    func setHidden(_ id: String, _ hidden: Bool) {
+        hiddenCalendars = hidden ? Array(Set(hiddenCalendars + [id])) : hiddenCalendars.filter { $0 != id }
+        UserDefaults.standard.set(hiddenCalendars, forKey: "hiddenCalendars")
+        reload(ask: false, reminders: false)
+    }
+
     func events(from start: Date, days: Int) -> [Item] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
               let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { return [] }
-        return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+        let visible = store.calendars(for: .event).filter { !hiddenCalendars.contains($0.calendarIdentifier) }
+        // An empty list means "every calendar" to EventKit.
+        guard !visible.isEmpty else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: visible))
             .filter { $0.status != .canceled }
             .sorted { $0.startDate < $1.startDate }
             .map(Agenda.item)
