@@ -84,13 +84,15 @@ final class PanelController {
     private func hotZone(_ screen: NSScreen) -> NSRect {
         var width: CGFloat = 200
         var height: CGFloat = 4
+        var x = screen.frame.midX - width / 2
         if screen.safeAreaInsets.top > 0,
            let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
-            width = screen.frame.width - left.width - right.width
+            // The gap between the two menu bar areas: right even if the cutout is not centred (Dynamic Island MacBook Pro).
+            width = right.minX - left.maxX
+            x = screen.frame.minX + left.width
             height = screen.safeAreaInsets.top
         }
-        return NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height,
-                      width: width, height: height + 2)
+        return NSRect(x: x, y: screen.frame.maxY - height, width: width, height: height + 2)
     }
 
     /// The panel starts right under the notch, or under the menu bar, and never covers its icons.
