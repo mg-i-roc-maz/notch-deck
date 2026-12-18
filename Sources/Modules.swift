@@ -1,4 +1,5 @@
 import SwiftUI
+import EventKit
 
 /// The sections of the panel, reached from the icon bar.
 enum Module: String, CaseIterable, Identifiable {
@@ -116,6 +117,7 @@ final class Settings: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var dashboard: Dashboard
+    @ObservedObject var agenda: Agenda
 
     var body: some View {
         ScrollView {
@@ -203,10 +205,45 @@ struct SettingsView: View {
                     }
                 }
                 .font(.system(size: 12))
+                CalendarsCard(agenda: agenda)
             }
         }
         .toggleStyle(TrailingSwitch())
         .frame(height: 300, alignment: .top)
+    }
+}
+
+/// Accounts from Internet Accounts with their event Calendars; each toggle shows or hides a Calendar everywhere.
+struct CalendarsCard: View {
+    @ObservedObject var agenda: Agenda
+
+    var body: some View {
+        Card(title: L("Calendari", "Calendars"), icon: "calendar") {
+            if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+                PrivacyLink(L("Calendari", "Calendars"), pane: "Privacy_Calendars")
+            } else {
+                // Redraws on .EKEventStoreChanged, since Agenda reloads and republishes its events.
+                let calendars = agenda.store.calendars(for: .event)
+                let accounts = Dictionary(grouping: calendars) { $0.source?.title ?? "" }
+                ForEach(accounts.keys.sorted(), id: \.self) { account in
+                    Muted(account)
+                    ForEach(accounts[account]!.sorted { $0.title < $1.title }, id: \.calendarIdentifier) { calendar in
+                        Toggle(isOn: Binding(get: { !agenda.hiddenCalendars.contains(calendar.calendarIdentifier) },
+                                             set: { agenda.setHidden(calendar.calendarIdentifier, !$0) })) {
+                            Label {
+                                Text(calendar.title)
+                            } icon: {
+                                Circle().fill(Color(cgColor: calendar.cgColor)).frame(width: 8, height: 8)
+                            }
+                        }
+                    }
+                }
+            }
+            Button(L("Aggiungi account…", "Add account…")) {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!)
+            }
+        }
+        .font(.system(size: 12))
     }
 }
 
