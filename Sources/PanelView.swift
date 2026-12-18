@@ -68,6 +68,8 @@ struct Muted: View {
 struct PanelView: View {
     @ObservedObject var model: Model
     let onHeight: (CGFloat) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var collapsed: Bool { !model.shown && !reduceMotion }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -92,6 +94,14 @@ struct PanelView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { Color.clear.preference(key: HeightKey.self, value: $0.size.height) })
         .onPreferenceChange(HeightKey.self, perform: onHeight)
+        // Springs out of the notch and collapses back into it; only a fade with Reduce Motion.
+        .scaleEffect(x: collapsed ? 0.3 : 1, y: collapsed ? 0.08 : 1, anchor: .top)
+        .opacity(model.shown ? 1 : 0)
+        .animation(reduceMotion ? .easeOut(duration: 0.15)
+                   : model.shown ? .bouncy(duration: 0.45, extraBounce: 0.12) : .smooth(duration: 0.25),
+                   value: model.shown)
+        // Room for the overshoot and the bar's shadow.
+        .padding(.horizontal, PanelController.margin).padding(.bottom, PanelController.margin)
         .frame(maxHeight: .infinity, alignment: .top)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
@@ -107,9 +117,9 @@ struct PanelView: View {
         case .day: DayProgressView(agenda: model.agenda, tasks: model.tasks, settings: model.settings)
         case .health: HealthView(health: model.health, settings: model.settings)
         case .screenTime: ScreenTimeView(screenTime: model.screenTime)
-        case .system: SystemView(system: model.system)
+        case .system: SystemView(system: model.system, disk: model.disk)
         case .dev: DevView(terminals: model.terminals, hosts: model.hosts, vpn: model.vpn)
-        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard)
+        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard, agenda: model.agenda)
         }
     }
 }
@@ -168,27 +178,30 @@ struct IconBar: View {
     }
 }
 
-/// Glass: Liquid Glass on macOS 26 and later, a frosted material before, darkened as Settings asks, with a bright rim.
+/// Glass: Apple's Liquid Glass on macOS 26 and later, its amount set by the system or Settings; a frosted material before, darkened as Settings asks.
 struct GlassShape<S: InsettableShape>: View {
     var shape: S
     var strong = false
     var transparency = 0.45
 
     var body: some View {
-        // Clear glass reads poorly over busy wallpapers; the tint keeps text legible as transparency goes down.
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Color.clear.glassEffect(strong ? .regular.tint(.white.opacity(0.22)).interactive() : .regular, in: shape)
+        } else {
+            fallback
+        }
+        #else
+        fallback
+        #endif
+    }
+
+    private var fallback: some View {
+        // Frosted material reads poorly over busy wallpapers; the tint keeps text legible as transparency goes down.
         let tint = Color.black.opacity(strong ? 0 : 0.85 * (1 - transparency))
-        ZStack {
-            #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                Color.clear.glassEffect(strong ? .regular.tint(.white.opacity(0.22)).interactive() : .regular.tint(tint), in: shape)
-            } else {
-                shape.fill(strong ? .thinMaterial : .ultraThinMaterial)
-                shape.fill(tint)
-            }
-            #else
+        return ZStack {
             shape.fill(strong ? .thinMaterial : .ultraThinMaterial)
             shape.fill(tint)
-            #endif
             // Light catching the top edge, fading towards the bottom.
             shape.fill(LinearGradient(colors: [.white.opacity(strong ? 0.28 : 0.12), .clear], startPoint: .top, endPoint: .center))
             shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.08), .white.opacity(0.35)],
@@ -205,6 +218,7 @@ extension GlassShape where S == Capsule {
 
 struct SystemView: View {
     @ObservedObject var system: SystemStats
+    let disk: DiskUsage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -226,6 +240,7 @@ struct SystemView: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            DiskUsageView(disk: disk)
         }
     }
 

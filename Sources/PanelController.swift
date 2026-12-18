@@ -4,6 +4,8 @@ import SwiftUI
 /// A borderless panel that can take keyboard input without activating the app.
 final class NotchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    // Glass and materials darken when their window turns key: always report key, so clicking the panel does not change its look.
+    override var isKeyWindow: Bool { true }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
@@ -25,6 +27,9 @@ final class PanelController {
     /// Opened from the menu: stays open until the pointer has been over it once.
     private var waitingForPointer = false
     static let width: CGFloat = 720
+    /// Transparent border around the content, for the bounce overshoot and the bar's shadow.
+    static let margin: CGFloat = 32
+    private var closing: Task<Void, Never>?
 
     init(model: Model) {
         self.model = model
@@ -32,7 +37,10 @@ final class PanelController {
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The window shadow traces the glass and draws a dark rim around it; the bar has its own SwiftUI shadow.
+        panel.hasShadow = false
+        // Dark like the SwiftUI content, so AppKit-drawn glass matches it.
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.hidesOnDeactivate = false
@@ -41,7 +49,7 @@ final class PanelController {
         }
         panel.contentView = FirstClickHostingView(rootView: root)
         // AirDrop, Mail and the file chooser are normal windows: they would open under a menu-level panel.
-        Self.lower = { [weak self] busy in self?.panel.level = busy ? .normal : .popUpMenu }
+        Self.lower = { [weak self] busy in self?.busy = busy; self?.updateLevel() }
         model.shelf.onBusy = Self.lower
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.track() }
@@ -49,6 +57,20 @@ final class PanelController {
     }
 
     private static var lower: ((Bool) -> Void)?
+    private var busy = false
+    /// Area the panel covered before it got shorter: the pointer resting there still counts as inside.
+    private var keepArea: NSRect?
+
+    /// Permission prompts (Privacy, Automation, Location) open at a lower level than the panel: lower it while one is on screen.
+    private func updateLevel() {
+        let level: NSWindow.Level = busy || Self.promptOnScreen() ? .normal : .popUpMenu
+        if panel.level != level { panel.level = level }
+    }
+
+    private static func promptOnScreen() -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { ["UserNotificationCenter", "CoreLocationAgent"].contains($0[kCGWindowOwnerName as String] as? String ?? "") }
+    }
 
     /// Runs a modal dialog (file chooser) with the panel below it, so the dialog is not hidden.
     static func lowered(_ work: () -> Void) {
@@ -62,13 +84,15 @@ final class PanelController {
     private func hotZone(_ screen: NSScreen) -> NSRect {
         var width: CGFloat = 200
         var height: CGFloat = 4
+        var x = screen.frame.midX - width / 2
         if screen.safeAreaInsets.top > 0,
            let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
-            width = screen.frame.width - left.width - right.width
+            // The gap between the two menu bar areas: right even if the cutout is not centred (Dynamic Island MacBook Pro).
+            width = right.minX - left.maxX
+            x = screen.frame.minX + left.width
             height = screen.safeAreaInsets.top
         }
-        return NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height,
-                      width: width, height: height + 2)
+        return NSRect(x: x, y: screen.frame.maxY - height, width: width, height: height + 2)
     }
 
     /// The panel starts right under the notch, or under the menu bar, and never covers its icons.
@@ -80,7 +104,8 @@ final class PanelController {
 
     private func track() {
         let mouse = NSEvent.mouseLocation
-        if !panel.isVisible {
+        // While the close animation runs the window is still visible: the notch can reopen it.
+        if !panel.isVisible || !model.shown {
             guard let target = NSScreen.screens.first(where: { hotZone($0).contains(mouse) }) else {
                 insideSince = nil
                 return
@@ -92,13 +117,15 @@ final class PanelController {
             }
             return
         }
+        updateLevel()
+        if let area = keepArea, !area.contains(mouse) { keepArea = nil }
         // The notch sits above the panel, so resting on it counts as inside too.
-        let inside = panel.frame.insetBy(dx: -12, dy: -12).contains(mouse)
-            || (screen.map { hotZone($0).contains(mouse) } ?? false)
+        let inside = content.insetBy(dx: -12, dy: -12).contains(mouse)
+            || (screen.map { hotZone($0).contains(mouse) } ?? false) || keepArea != nil
         if inside { waitingForPointer = false }
         // Keep it open while the user is typing in a field of the panel.
         // Field editors count only with text in them; note editors count while focused. Clicking another app ends both.
-        let typing = panel.isKeyWindow && ((panel.firstResponder as? NSTextView).map { !$0.isFieldEditor || !$0.string.isEmpty } ?? false)
+        let typing = NSApp.keyWindow === panel && ((panel.firstResponder as? NSTextView).map { !$0.isFieldEditor || !$0.string.isEmpty } ?? false)
         if inside || waitingForPointer || model.keepOpen || typing {
             outsideSince = nil
         } else if let since = outsideSince {
@@ -118,26 +145,46 @@ final class PanelController {
         screen = target
         insideSince = nil
         outsideSince = nil
+        closing?.cancel()
+        closing = nil
         model.opened()
         place()
         panel.orderFrontRegardless()
+        // Next turn of the run loop, so the collapsed state is drawn before it springs open.
+        DispatchQueue.main.async { self.model.shown = true }
     }
 
     private func close() {
-        panel.orderOut(nil)
+        guard model.shown else { return }
+        keepArea = nil
+        model.shown = false
         model.closed()
+        closing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.panel.orderOut(nil)
+        }
+    }
+
+    /// The panel's frame without the transparent margin.
+    private var content: NSRect {
+        let frame = panel.frame
+        return NSRect(x: frame.minX + Self.margin, y: frame.minY + Self.margin,
+                      width: frame.width - 2 * Self.margin, height: frame.height - Self.margin)
     }
 
     private func resize(to value: CGFloat) {
         guard value > 0, abs(value - height) > 0.5 else { return }
+        // Switching to a shorter module would pull the panel out from under the pointer and close it.
+        if panel.isVisible && value < height { keepArea = content.insetBy(dx: -12, dy: -12) }
         height = value
         place()
     }
 
     private func place() {
         guard let screen else { return }
-        panel.setFrame(NSRect(x: screen.frame.midX - Self.width / 2, y: panelTop(screen) - height,
-                              width: Self.width, height: height), display: true)
-        panel.invalidateShadow()
+        let width = Self.width + 2 * Self.margin
+        panel.setFrame(NSRect(x: screen.frame.midX - width / 2, y: panelTop(screen) - height - Self.margin,
+                              width: width, height: height + Self.margin), display: true)
     }
 }
