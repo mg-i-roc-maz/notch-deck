@@ -19,75 +19,101 @@ struct DevView: View {
                     .help(vpn.summary)
             }
             banner(connected)
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    SectionLabel(L("TERMINALI", "TERMINALS"))
-                    ScrollView {
-                        LeadingStack(spacing: 2) {
-                            if terminals.sessions.isEmpty { Muted(L("Nessun terminale aperto", "No open terminal")) }
-                            ForEach(Array(terminals.sessions.enumerated()), id: \.element.id) { index, session in
-                                terminalRow(session).arrive(index)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 84)
-                    Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
-                    HStack {
-                        SectionLabel("HOSTSSWAP")
-                        Spacer()
-                        Button(L("Apri", "Open")) { hosts.openApp() }.buttonStyle(.link).font(.system(size: 11))
-                    }
-                    .padding(.top, 2)
-                    if hosts.profiles.isEmpty { Muted(hosts.problem ?? L("Nessun profilo", "No profile")).lineLimit(1) }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(hosts.profiles) { profile in
-                                Button { hosts.toggle(profile) } label: {
-                                    HStack(spacing: 5) {
-                                        if profile.active { Circle().fill(color).frame(width: 6, height: 6) }
-                                        Text(profile.name).lineLimit(1)
-                                    }
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(profile.active ? color : .white)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(profile.active ? color.opacity(0.2) : Color.white.opacity(0.08), in: Capsule())
-                                }
-                                .buttonStyle(PressStyle())
-                                .accessibilityAddTraits(profile.active ? .isSelected : [])
-                            }
-                        }
-                    }
-                    if !hosts.profiles.isEmpty, let problem = hosts.problem { Muted(problem).lineLimit(1) }
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                VStack(alignment: .leading, spacing: 6) {
-                    SectionLabel("VPN")
-                    ScrollView {
-                        LeadingStack(spacing: 6) {
-                            if vpn.connections.isEmpty { Muted(L("Nessuna VPN trovata", "No VPN found")) }
-                            ForEach(Array(vpn.connections.enumerated()), id: \.element.id) { index, connection in
-                                VPNTile(connection: connection, color: color) { vpn.toggle(connection) }.arrive(index)
-                            }
-                            if vpn.wireGuardEmpty {
-                                Button { vpn.openWireGuard() } label: {
-                                    Muted(L("WireGuard: macOS non elenca nessun tunnel. Apri WireGuard", "WireGuard: macOS lists no tunnel. Open WireGuard"))
-                                        .multilineTextAlignment(.leading)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .frame(width: 260)
+            if let name = vpn.editingLogin {
+                LoginPane(name: name, color: color, typed: { vpn.loginDraft = $0 }) { vpn.editingLogin = nil }
+                    .id(name)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else {
+                lists
             }
-            .animation(reduceMotion ? nil : .spring(duration: 0.4), value: vpn.connections.map { "\($0.id)\($0.state)" })
         }
+        .animation(reduceMotion ? nil : .spring(duration: 0.4), value: vpn.editingLogin)
         .frame(height: 300, alignment: .top)
+    }
+
+    private var lists: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(L("TERMINALI", "TERMINALS"))
+                ScrollView {
+                    LeadingStack(spacing: 2) {
+                        if terminals.sessions.isEmpty { Muted(L("Nessun terminale aperto", "No open terminal")) }
+                        ForEach(Array(terminals.sessions.enumerated()), id: \.element.id) { index, session in
+                            terminalRow(session).arrive(index)
+                        }
+                    }
+                }
+                .frame(maxHeight: 84)
+                Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
+                HStack {
+                    SectionLabel("HOSTSSWAP")
+                    Spacer()
+                    Button(L("Apri", "Open")) { hosts.openApp() }.buttonStyle(.link).font(.system(size: 11))
+                }
+                .padding(.top, 2)
+                if hosts.profiles.isEmpty { Muted(hosts.problem ?? L("Nessun profilo", "No profile")).lineLimit(1) }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(hosts.profiles) { profile in
+                            Button { hosts.toggle(profile) } label: {
+                                HStack(spacing: 5) {
+                                    if profile.active { Circle().fill(color).frame(width: 6, height: 6) }
+                                    Text(profile.name).lineLimit(1)
+                                }
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(profile.active ? color : .white)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(profile.active ? color.opacity(0.2) : Color.white.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityAddTraits(profile.active ? .isSelected : [])
+                        }
+                    }
+                }
+                if !hosts.profiles.isEmpty, let problem = hosts.problem { Muted(problem).lineLimit(1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel("VPN")
+                ScrollView {
+                    LeadingStack(spacing: 6) {
+                        if vpn.connections.isEmpty { Muted(L("Nessuna VPN trovata", "No VPN found")) }
+                        ForEach(Array(vpn.connections.enumerated()), id: \.element.id) { index, connection in
+                            VPNTile(connection: connection, color: color, editLogin: { vpn.editingLogin = connection.target }) {
+                                vpn.toggle(connection)
+                            }
+                            .arrive(index)
+                        }
+                        if vpn.wireGuardEmpty {
+                            Button { vpn.openWireGuard() } label: {
+                                Muted(L("WireGuard: macOS non elenca nessun tunnel. Apri WireGuard", "WireGuard: macOS lists no tunnel. Open WireGuard"))
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .frame(width: 260)
+        }
+        .animation(reduceMotion ? nil : .spring(duration: 0.4), value: vpn.connections.map { "\($0.id)\($0.state)" })
     }
 
     /// A VPN changing, a missing permission, the VPNs connected, or the command running.
     @ViewBuilder private func banner(_ connected: [Connection]) -> some View {
-        if let changing = vpn.connections.first(where: { $0.state == .changing }) {
+        if let name = vpn.editingLogin {
+            BannerSlot(key: "login" + name) {
+                BannerCard(icon: "key.fill", color: color,
+                           title: L("Accesso automatico: \(name)", "Automatic login: \(name)"),
+                           detail: !Login.passwordSet
+                               ? L("Imposta una password del Mac per salvare", "Set a Mac password to save")
+                               : Login.configured.contains(name)
+                               ? L("Già configurato: Modifica carica i valori salvati", "Already set up: Edit loads the saved values")
+                               : L("Un clic, Touch ID, e la VPN si connette da sola", "One click, Touch ID, and the VPN connects on its own")) {
+                    RoundButton(symbol: "xmark", help: L("Chiudi", "Close")) { vpn.editingLogin = nil }
+                }
+            }
+        } else if let changing = vpn.connections.first(where: { $0.state == .changing }) {
             BannerSlot(key: "changing" + changing.id) {
                 BannerCard(icon: "lock.shield", color: color, pulse: true,
                            title: L("In corso: \(changing.name)…", "Working: \(changing.name)…"), detail: changing.detail) { EmptyView() }
@@ -148,6 +174,7 @@ struct DevView: View {
 private struct VPNTile: View {
     let connection: Connection
     let color: Color
+    let editLogin: () -> Void
     let toggle: () -> Void
     @State private var hovering = false
 
@@ -166,7 +193,7 @@ private struct VPNTile: View {
             }
             Spacer(minLength: 4)
             if connection.kind == .tunnelblick {
-                Button { LoginWindow.show(connection.target) } label: {
+                Button(action: editLogin) {
                     Image(systemName: Login.configured.contains(connection.target) ? "key.fill" : "key").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)

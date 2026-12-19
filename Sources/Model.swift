@@ -14,8 +14,8 @@ final class Model: ObservableObject {
     /// Drives the spring out of the notch: false while collapsed, true once open.
     @Published var shown = false
     var draftInProgress: Bool { !draft.isEmpty }
-    /// Keeps the panel open while a note is being written, files are being shared or a translation is on its way.
-    var keepOpen: Bool { draftInProgress || shelf.busy || languageTools.busy }
+    /// Keeps the panel open while a note or a VPN login is being written, files are being shared or a translation is on its way.
+    var keepOpen: Bool { draftInProgress || shelf.busy || languageTools.busy || vpn.loginDraft }
 
     let settings = Settings()
     let agenda = Agenda()
