@@ -257,13 +257,12 @@ final class VPN: ObservableObject {
                 problem = L("\(connection.name): accesso automatico sospeso, il Mac non ha una password",
                             "\(connection.name): automatic login paused, this Mac has no password")
             } else if automatic {
-                if await Login.confirm(L("connettere \(connection.name)", "connect \(connection.name)")) {
-                    if let login = Login.load(connection.target) {
-                        done = await Task.detached { await VPN.logIn(connection.target, login) }.value
-                    } else {
-                        // The Keychain refused or lost the login: connect as usual, Tunnelblick asks for it.
-                        done = await Task.detached { VPN.run(connection, connect: true) }.value
-                    }
+                let (login, access) = await Login.load(connection.target, reason: L("connettere \(connection.name)", "connect \(connection.name)"))
+                if let login {
+                    done = await Task.detached { await VPN.logIn(connection.target, login) }.value
+                } else if access == .unreadable {
+                    // The Keychain refused or lost the login: connect as usual, Tunnelblick asks for it.
+                    done = await Task.detached { VPN.run(connection, connect: true) }.value
                 }
             } else {
                 done = await Task.detached { VPN.run(connection, connect: connect) }.value
