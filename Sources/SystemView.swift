@@ -222,9 +222,9 @@ struct SystemView: View {
             HStack(spacing: 8) {
                 Toggle("", isOn: Binding(
                     get: { disk.dockerSelected.contains(item.id) },
-                    set: { on in if on { disk.dockerSelected.insert(item.id) } else { disk.dockerSelected.remove(item.id) }; confirming = nil }))
+                    set: { on in disk.setDocker(item.id, on); confirming = nil }))
                     .toggleStyle(.checkbox).labelsHidden().tint(color)
-                    .disabled(item.reclaimable == 0 || disk.dockerBusy)
+                    .disabled(item.reclaimable == 0 || disk.dockerBusy || (item.id == "Containers" && disk.dockerContainersRequired))
                     .accessibilityLabel(dockerName(item.kind))
                 Text(dockerName(item.kind)).font(.system(size: 12))
                 Spacer()
@@ -233,7 +233,11 @@ struct SystemView: View {
             }
             GrowBar(value: Double(item.reclaimable) / Double(max(item.size, 1)), color: color, delay: Double(index) * 0.08)
         }
-        .help(item.reclaimable == 0 ? L("Niente da liberare", "Nothing to free") : dockerPruned(item.kind))
+        .help(item.reclaimable == 0 ? L("Niente da liberare", "Nothing to free")
+              : item.id == "Containers" && disk.dockerContainersRequired
+                  ? L("Prima si cancellano i container fermi, poi le immagini e i volumi che usavano",
+                      "Stopped containers go first, then the images and volumes they used")
+                  : dockerPruned(item.kind))
     }
 
     /// What pruning a kind deletes, for the confirmation and the tooltip.

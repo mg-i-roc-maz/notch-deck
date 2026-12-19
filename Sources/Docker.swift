@@ -59,9 +59,17 @@ enum DockerCLI {
         return result.status == 0 ? parse(result.output) : nil
     }
 
-    /// The prune commands for the chosen kinds (the Type column of `docker system df`), in the order that frees the most:
-    /// containers first, so the images and volumes they held become unused too.
-    static func pruneCommands(_ kinds: Set<String>) -> [[String]] {
+    /// An image or volume still held by a stopped container is not pruned: those containers have to go first.
+    static let needsContainers: Set<String> = ["Images", "Local Volumes"]
+
+    /// The order of pruning, which is also the order of the confirmation: containers, images, then the rest.
+    static let pruneOrder = ["Containers", "Images", "Local Volumes", "Build Cache"]
+
+    /// The prune commands for the chosen kinds (the Type column of `docker system df`), in order:
+    /// stopped containers first, also when only images or volumes are chosen, so what they held becomes unused; then images, then the rest.
+    static func pruneCommands(_ chosen: Set<String>) -> [[String]] {
+        var kinds = chosen
+        if !kinds.isDisjoint(with: needsContainers) { kinds.insert("Containers") }
         let order: [(kind: String, commands: [[String]])] = [
             ("Containers", [["container", "prune", "--force"], ["network", "prune", "--force"]]),
             ("Images", [["image", "prune", "--all", "--force"]]),
