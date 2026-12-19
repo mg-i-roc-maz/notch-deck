@@ -62,6 +62,7 @@ final class Terminals: ObservableObject {
                                 set miniaturized of w to false
                                 set selected of t to true
                                 set index of w to 1
+                                set frontmost of w to true
                                 return "found"
                             end if
                         end repeat
@@ -109,6 +110,12 @@ final class Terminals: ObservableObject {
                     ?? L("Scheda \(session.id) non trovata", "Tab \(session.id) not found")
             }
             guard let target else { return }
+            // A tab on another desktop is reached only if macOS switches desktops for the app that comes forward
+            // (Mission Control: "When switching to an application, switch to a Space with open windows for the application").
+            if hit != nil, UserDefaults(suiteName: "com.apple.dock")?.object(forKey: "workspaces-auto-swoosh") as? Bool == false {
+                notice = L("Se la scheda è su un'altra scrivania: Mission Control › \"Passa a uno spazio con finestre aperte per l'app\"",
+                           "If the tab is on another desktop: Mission Control › \"switch to a Space with open windows for the application\"")
+            }
             // Hand the front over, as the active app, then ask the terminal to come forward; Launch Services as a last resort.
             NSApp.yieldActivation(toApplicationWithBundleIdentifier: target)
             if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
