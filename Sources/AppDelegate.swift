@@ -35,8 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         // What the icon shows in turns, all at once.
-        let lines = [statusItem.task].compactMap { $0 } + statusItem.connectedVPNs.map { "VPN \($0)" }
-        for line in lines { menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false }
+        let lines = statusItem.lines
+        for line in lines { menu.addItem(withTitle: line.text, action: nil, keyEquivalent: "").isEnabled = false }
         if !lines.isEmpty { menu.addItem(.separator()) }
         add(menu, L("Apri il pannello", "Open panel"), #selector(openPanel))
         let login = add(menu, L("Apri all'avvio", "Open at login"), #selector(toggleLogin))
