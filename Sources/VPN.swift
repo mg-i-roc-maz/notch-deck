@@ -46,7 +46,18 @@ final class VPN: ObservableObject {
             async let scripted = Task.detached { VPN.tunnelblick(running: tunnelblickRunning) }.value
             let others = await Task.detached { (VPN.system(), VPN.wgQuick()) }.value
             if connections.isEmpty { publish(others.0 + others.1) }
-            let blick = await scripted
+            var blick = await scripted
+            // Tunnelblick did not answer (busy connecting, or the query timed out): the names read from disk
+            // all say off, which would hide a VPN connected from Tunnelblick's own menu. Keep what it said last.
+            if blick.fromDisk {
+                let last = Dictionary(connections.filter { $0.kind == .tunnelblick }.map { ($0.target, $0.state) },
+                                      uniquingKeysWith: { first, _ in first })
+                blick.connections = blick.connections.map { found in
+                    var copy = found
+                    if let state = last[found.target] { copy.state = state }
+                    return copy
+                }
+            }
             publish(blick.connections + others.0 + others.1)
             needsPermission = blick.denied
             wireGuardEmpty = wireGuardInstalled && !others.0.contains { $0.detail == "WireGuard" }
@@ -75,7 +86,7 @@ final class VPN: ObservableObject {
     }
 
     /// Asks Tunnelblick; if it is closed or does not let us, the names come from disk.
-    private nonisolated static func tunnelblick(running: Bool) -> (connections: [Connection], denied: Bool) {
+    private nonisolated static func tunnelblick(running: Bool) -> (connections: [Connection], denied: Bool, fromDisk: Bool) {
         var states: [(String, VPNState)] = []
         var denied = false
         if running {
@@ -96,6 +107,8 @@ final class VPN: ObservableObject {
                 return (parts[0], parts[1] == "CONNECTED" ? .on : parts[1] == "EXITING" ? .off : .changing)
             }
         }
+        // Tunnelblick was running but gave no answer: the states read below are a guess.
+        let fromDisk = running && states.isEmpty
         if states.isEmpty {
             let folders = [supportFolder.appendingPathComponent("Tunnelblick/Configurations").path,
                            "/Library/Application Support/Tunnelblick/Shared"]
@@ -109,7 +122,7 @@ final class VPN: ObservableObject {
             }
         }
         let found = states.map { Connection(kind: .tunnelblick, name: $0.0, target: $0.0, detail: "Tunnelblick", state: $0.1) }
-        return (found, denied)
+        return (found, denied, fromDisk)
     }
 
     private nonisolated static func system() -> [Connection] {
@@ -130,17 +143,57 @@ final class VPN: ObservableObject {
     private nonisolated static func wgQuick() -> [Connection] {
         guard wgTool() != nil else { return [] }
         var seen: Set<String> = []
+        let tunnels = tunnelAddresses()
         return ["/opt/homebrew/etc/wireguard", "/usr/local/etc/wireguard", "/etc/wireguard"].flatMap { folder in
             let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
             return files.sorted().compactMap { file -> Connection? in
                 guard file.hasSuffix(".conf") else { return nil }
                 let name = String(file.dropLast(5))
                 guard seen.insert(name).inserted else { return nil }
+                // wg-quick keeps /var/run/wireguard readable by root only, so that file is rarely visible:
+                // the tunnel counts as up when a utun interface holds one of the config's addresses.
+                let path = "\(folder)/\(file)"
                 let up = FileManager.default.fileExists(atPath: "/var/run/wireguard/\(name).name")
+                    || !addresses(inConfig: path).isDisjoint(with: tunnels)
                 return Connection(kind: .wgQuick, name: name, target: "\(folder)/\(file)",
                                   detail: "wg-quick", state: up ? .on : .off)
             }
         }
+    }
+
+    /// The Address lines of a WireGuard config, without the prefix length. Empty when the file cannot be read.
+    private nonisolated static func addresses(inConfig path: String) -> Set<String> {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+        var found: Set<String> = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2, parts[0].lowercased() == "address" else { continue }
+            for item in parts[1].split(separator: ",") {
+                let address = item.split(separator: "/").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+                if !address.isEmpty { found.insert(address) }
+            }
+        }
+        return found
+    }
+
+    /// Every address held by a utun interface, where VPN tunnels live.
+    private nonisolated static func tunnelAddresses() -> Set<String> {
+        var found: Set<String> = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return found }
+        defer { freeifaddrs(list) }
+        var cursor = list
+        while let entry = cursor?.pointee {
+            defer { cursor = entry.ifa_next }
+            guard String(cString: entry.ifa_name).hasPrefix("utun"), let address = entry.ifa_addr,
+                  [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family)) else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            // IPv6 link-local addresses carry the interface after a %.
+            found.insert(String(cString: host).split(separator: "%").first.map(String.init)?.lowercased() ?? "")
+        }
+        return found
     }
 
     private nonisolated static func wgTool() -> String? {
