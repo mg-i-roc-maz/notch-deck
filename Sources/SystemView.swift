@@ -111,8 +111,10 @@ struct SystemView: View {
         switch confirm {
         case .move: return L("Le cache si ricreano quando servono", "Caches are rebuilt when needed")
         case .empty: return L("Non si può annullare", "This cannot be undone")
-        case .docker: return L("Container fermi, immagini, reti e volumi non usati, build cache. Non si può annullare",
-                        "Stopped containers, unused images, networks and volumes, build cache. This cannot be undone")
+        case .docker:
+            let what = disk.dockerSelectedItems.map { dockerPruned($0.kind) }.joined(separator: ", ")
+            let sentence = what.prefix(1).uppercased() + what.dropFirst()
+            return L("\(sentence). Non si può annullare", "\(sentence). This cannot be undone")
         }
     }
 
@@ -192,19 +194,38 @@ struct SystemView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                Chip(title: L("Libera \(gigabytes(disk.dockerReclaimable))", "Free \(gigabytes(disk.dockerReclaimable))"),
+                Chip(title: disk.dockerSelected.isEmpty ? L("Libera", "Free")
+                                                        : L("Libera \(gigabytes(disk.dockerReclaimable))", "Free \(gigabytes(disk.dockerReclaimable))"),
                      color: confirming == .docker ? color.opacity(0.5) : chipColor) {
-                    if disk.dockerReclaimable > 0 { confirming = .docker }
+                    if !disk.dockerSelected.isEmpty { confirming = .docker }
                 }
-                .disabled(disk.dockerReclaimable == 0 || disk.dockerBusy)
-                Muted(L("\(gigabytes(disk.dockerSize)) in uso", "\(gigabytes(disk.dockerSize)) used"))
+                .disabled(disk.dockerSelected.isEmpty || disk.dockerBusy)
+                let freeable = disk.dockerItems.filter { $0.reclaimable > 0 }.map(\.id)
+                if !freeable.isEmpty {
+                    let all = Set(freeable).isSubset(of: disk.dockerSelected)
+                    Chip(title: all ? L("Nessuno", "None") : L("Tutto", "All")) {
+                        disk.dockerSelected = all ? [] : Set(freeable)
+                        confirming = nil
+                    }
+                    .disabled(disk.dockerBusy)
+                }
+                Muted(disk.dockerSelected.isEmpty ? L("Scegli cosa liberare", "Choose what to free")
+                                                  : L("\(gigabytes(disk.dockerSize)) in uso", "\(gigabytes(disk.dockerSize)) used"))
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
         }
     }
 
+    /// A checkbox to choose the kind, its name, what can be freed of what it takes, and a bar.
     private func dockerRow(_ item: DockerItem, _ index: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack {
+            HStack(spacing: 8) {
+                Toggle("", isOn: Binding(
+                    get: { disk.dockerSelected.contains(item.id) },
+                    set: { on in if on { disk.dockerSelected.insert(item.id) } else { disk.dockerSelected.remove(item.id) }; confirming = nil }))
+                    .toggleStyle(.checkbox).labelsHidden().tint(color)
+                    .disabled(item.reclaimable == 0 || disk.dockerBusy)
+                    .accessibilityLabel(dockerName(item.kind))
                 Text(dockerName(item.kind)).font(.system(size: 12))
                 Spacer()
                 Text(L("\(gigabytes(item.reclaimable)) di \(gigabytes(item.size))", "\(gigabytes(item.reclaimable)) of \(gigabytes(item.size))"))
@@ -212,8 +233,18 @@ struct SystemView: View {
             }
             GrowBar(value: Double(item.reclaimable) / Double(max(item.size, 1)), color: color, delay: Double(index) * 0.08)
         }
-        .accessibilityElement(children: .combine)
-        .help(L("Liberabile di quanto occupa", "Reclaimable of what it takes"))
+        .help(item.reclaimable == 0 ? L("Niente da liberare", "Nothing to free") : dockerPruned(item.kind))
+    }
+
+    /// What pruning a kind deletes, for the confirmation and the tooltip.
+    private func dockerPruned(_ kind: String) -> String {
+        switch kind {
+        case "Images": return L("immagini non usate", "unused images")
+        case "Containers": return L("container fermi e reti non usate", "stopped containers and unused networks")
+        case "Local Volumes": return L("volumi non usati, con i loro dati", "unused volumes, with their data")
+        case "Build Cache": return "build cache"
+        default: return kind
+        }
     }
 
     private func dockerName(_ kind: String) -> String {
