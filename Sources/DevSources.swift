@@ -84,16 +84,6 @@ final class Terminals: ObservableObject {
         Task.detached { for script in found { _ = runTool("/usr/bin/osascript", ["-e", script, tty], timeout: 60) } }
     }
 
-    /// Brings the terminal app to the front: iTerm2 if it is open, otherwise Terminal, opened if needed.
-    func openApp() {
-        let bundle = isRunning("com.googlecode.iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"
-        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
-            app.activate()
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-        }
-    }
-
     func openNew() {
         _ = runTool("/usr/bin/open", ["-a", "Terminal", NSHomeDirectory()])
     }
