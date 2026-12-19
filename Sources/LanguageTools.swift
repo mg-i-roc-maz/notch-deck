@@ -320,6 +320,26 @@ final class LanguageTools: ObservableObject {
 
     // MARK: Buttons
 
+    /// Swaps the two sides, as Google Translate does: the translation becomes the text, the source language the target.
+    func swap() {
+        guard !output.isEmpty else { return }
+        let from = source.isEmpty ? Self.detect(input) : source
+        let text = output
+        let previous = input
+        input = text
+        // The way back is usually the original text: show it at once, the translation replaces it in a moment.
+        output = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        let to = resultTarget
+        source = to
+        resultTarget = from
+        // Automatic already goes back between Italian and English; any other pair keeps the swapped language as target.
+        if target.isEmpty && Set([from, to]) == ["it", "en"] {
+            scheduleTranslation(after: 0)
+        } else {
+            target = from
+        }
+    }
+
     func clear() {
         if mode == .translate {
             input = ""
@@ -788,6 +808,9 @@ struct LanguageView: View {
                     Muted(L("Traduce quando ti fermi", "Translates when you pause")).opacity(0.7)
                 }
             }
+            IconButton(symbol: "arrow.left.arrow.right", help: L("Inverti le lingue", "Swap languages")) { tools.swap() }
+                .disabled(tools.output.isEmpty)
+                .frame(maxHeight: .infinity)
             Card(title: tools.resultTarget.isEmpty ? L("Traduzione", "Translation") : LanguageTools.name(tools.resultTarget),
                  icon: "character.bubble") {
                 ZStack(alignment: .topLeading) {
