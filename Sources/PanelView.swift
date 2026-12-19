@@ -113,6 +113,7 @@ struct PanelView: View {
         case .calendar: CalendarModuleView(agenda: model.agenda)
         case .todo: TodoView(tasks: model.tasks, agenda: model.agenda)
         case .notes: NotesView(notes: model.notes)
+        case .language: LanguageView(tools: model.languageTools)
         case .shelf: ShelfView(shelf: model.shelf, targeted: model.dropTargeted)
         case .day: DayProgressView(agenda: model.agenda, tasks: model.tasks, settings: model.settings)
         case .health: HealthView(health: model.health, settings: model.settings)
