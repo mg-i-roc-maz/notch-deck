@@ -118,6 +118,12 @@ struct DevView: View {
                 BannerCard(icon: "lock.shield", color: color, pulse: true,
                            title: L("In corso: \(changing.name)…", "Working: \(changing.name)…"), detail: changing.detail) { EmptyView() }
             }
+        } else if terminals.needsPermission {
+            BannerCard(icon: "hand.raised", color: .orange, title: L("Terminale: manca il permesso di Automazione", "Terminal: Automation permission missing"),
+                       detail: L("Serve al ▶ per aprire la scheda giusta", "The ▶ needs it to open the right tab")) {
+                Chip(title: L("Consenti", "Allow")) { terminals.openAutomationSettings() }
+            }
+            .frame(height: 52)
         } else if vpn.needsPermission {
             BannerCard(icon: "hand.raised", color: .orange, title: L("Tunnelblick: manca il permesso di Automazione", "Tunnelblick: Automation permission missing"),
                        detail: L("Serve per connettere e disconnettere", "Needed to connect and disconnect")) {
