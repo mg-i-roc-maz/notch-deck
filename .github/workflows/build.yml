@@ -1,6 +1,7 @@
 name: Build
 
-# Compiles every pull request on an Apple Silicon Mac, before it reaches main and the release.
+# Compiles every pull request on an Apple Silicon Mac, before it reaches main and the release,
+# and checks that its version has not been released yet.
 on:
   pull_request:
     paths: ['Sources/**', 'Resources/**', 'build.sh', '.github/workflows/build.yml']
@@ -10,5 +11,16 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Only a change that the release workflow would publish needs a new version.
+      - name: Check the version is new
+        run: |
+          if git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- Sources Resources build.sh; then exit 0; fi
+          version=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' build.sh)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error file=build.sh::Version $version is already released: raise VERSION in build.sh."
+            exit 1
+          fi
       - name: Build
         run: bash build.sh

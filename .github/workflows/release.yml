@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ['Sources/**', 'Resources/**', 'build.sh', '.github/workflows/release.yml']
+    paths: ['Sources/**', 'Resources/**', 'build.sh']
   workflow_dispatch:
 
 permissions:
@@ -24,9 +24,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "build/NotchDeck.app/Contents/Info.plist")"
+          # A released version is never replaced: two merges with the same VERSION would ship different code under one number.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" NotchDeck-arm64.zip --clobber
-          else
-            gh release create "$tag" NotchDeck-arm64.zip --target "$GITHUB_SHA" \
-              --title "NotchDeck ${tag#v}" --notes "For Apple Silicon Macs, macOS 14+. See the README to install."
+            echo "::error file=build.sh::$tag is already released: raise VERSION in build.sh and merge again."
+            exit 1
           fi
+          gh release create "$tag" NotchDeck-arm64.zip --target "$GITHUB_SHA" \
+            --title "NotchDeck ${tag#v}" --notes "For Apple Silicon Macs, macOS 14+. See the README to install."
