@@ -506,90 +506,6 @@ struct NotificationsLink: View {
     }
 }
 
-private struct SectionLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
-    }
-}
-
-/// The row at the top of Health.
-private struct BannerCard<Trailing: View>: View {
-    let icon: String
-    let color: Color
-    var pulse = false
-    var dashed = false
-    let title: String
-    let detail: String
-    @ViewBuilder var trailing: Trailing
-    @State private var beat = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(color)
-                .frame(width: 34, height: 34)
-                .background(color.opacity(0.2), in: RoundedRectangle(cornerRadius: 11))
-                .scaleEffect(beat ? 1.07 : 1)
-                .shadow(color: color.opacity(beat ? 0.5 : 0), radius: beat ? 8 : 0)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            trailing
-        }
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-        .background(color.opacity(pulse ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 16))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(color.opacity(pulse || dashed ? 0.3 : 0), style: StrokeStyle(lineWidth: 1, dash: dashed ? [4, 3] : []))
-        }
-        .onAppear {
-            guard pulse, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { beat = true }
-        }
-    }
-}
-
-/// A quick action: lifts on hover, gives under the click.
-private struct Tile: View {
-    let icon: String
-    let title: String
-    let color: Color
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(color)
-                    .symbolEffect(.bounce, value: hovering)
-                Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(hovering ? 0.13 : 0.07), in: RoundedRectangle(cornerRadius: 13))
-            .contentShape(RoundedRectangle(cornerRadius: 13))
-        }
-        .buttonStyle(PressStyle())
-        .offset(y: hovering && !reduceMotion ? -2 : 0)
-        .animation(.spring(duration: 0.25), value: hovering)
-        .onHover { hovering = $0 }
-    }
-}
-
-private struct PressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(duration: 0.2), value: configuration.isPressed)
-    }
-}
-
 /// Today's program: done, now, next, on a line.
 private struct ProgramList: View {
     let items: [Health.ProgramItem]
@@ -647,23 +563,6 @@ private struct ProgramList: View {
             }
         }
         .frame(height: 27)
-    }
-}
-
-/// The reminder due now: a dot with a ring that keeps spreading out.
-private struct NowDot: View {
-    let color: Color
-    @State private var spread = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Circle().fill(color).frame(width: 12, height: 12)
-            .background(Circle().fill(color.opacity(0.4)).scaleEffect(spread ? 2 : 1).opacity(spread ? 0 : 1))
-            .frame(width: 16, height: 16)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { spread = true }
-            }
     }
 }
 

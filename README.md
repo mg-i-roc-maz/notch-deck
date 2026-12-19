@@ -7,7 +7,9 @@ On screens without a notch, touch the top edge at the centre. Italian or English
 
 The NotchDeck icon in the menu bar holds Open at login, updates and Quit. Next to it appears what is going on: a focus session, a guided break, a VPN connecting, an update or the sleep timer with the time left, and the connected VPNs. When there is more than one they take turns, sliding up every few seconds; the menu lists them all.
 
-Move between sections with the icon bar at the bottom of the panel. Each section can be turned on or off in **Settings** (the gear icon).
+Move between sections with the icon bar at the bottom of the panel. Each section has its own colour: the selected tab takes it, hovering a tab shows its name, and a tab can show what waits inside (a meeting about to start, overdue tasks, a Health reminder, files on the shelf, a VPN connecting, a translation on its way). Each section can be turned on or off in **Settings** (the gear icon).
+
+Every section shares the look of Health: a banner at the top with what is happening now or next, rings and bars that draw themselves, a timeline of done, now and next, and tiles that lift under the pointer. With Reduce Motion on, only fades remain.
 
 - **Today**: next meeting (with a Join button), focus timer, CPU and RAM, quick note.
 - **Calendar**: upcoming events and reminders, search by title, place, notes or calendar, filters (events, reminders, overdue), countdown and details. A window shows the whole month.

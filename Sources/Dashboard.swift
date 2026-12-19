@@ -150,12 +150,14 @@ struct DashboardView: View {
                     Label(dashboard.current.name, systemImage: "briefcase").font(.system(size: 12, weight: .semibold))
                 }
                 .menuStyle(.borderlessButton).fixedSize()
-                .padding(.horizontal, 8).padding(.vertical, 4).background(chipColor, in: Capsule())
+                .tint(Module.today.color)
+                .padding(.horizontal, 8).padding(.vertical, 4).background(Module.today.color.opacity(0.18), in: Capsule())
                 Spacer()
                 IconButton(symbol: dashboard.editing ? "checkmark" : "square.and.pencil",
                            help: dashboard.editing ? L("Fine", "Done") : L("Scegli i widget", "Choose widgets"),
                            active: dashboard.editing) { dashboard.editing.toggle() }
             }
+            MeetingBanner(agenda: model.agenda)
             ForEach(0..<2, id: \.self) { row in
                 HStack(spacing: 8) {
                     if slots[row * 2] == .launcherWide {
@@ -184,8 +186,13 @@ struct DashboardView: View {
                 .labelsHidden()
                 .accessibilityLabel(L("Widget dello slot \(index + 1)", "Widget for slot \(index + 1)"))
             } else if !settings.hideWidgetHeaders && kind != .empty {
-                Label(kind == .launcherWide ? WidgetKind.launcher.title : kind.title, systemImage: kind.icon)
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: kind.icon).font(.system(size: 10, weight: .bold)).foregroundStyle(kind.tint)
+                        .frame(width: 20, height: 20)
+                        .background(kind.tint.opacity(0.2), in: RoundedRectangle(cornerRadius: 6))
+                    Text(kind == .launcherWide ? WidgetKind.launcher.title : kind.title)
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                }
             }
             WidgetView(kind: kind, model: model, dashboard: dashboard)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -194,7 +201,69 @@ struct DashboardView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(kind == .empty && !dashboard.editing ? Color.clear : cardColor, in: RoundedRectangle(cornerRadius: 16))
+        .modifier(WidgetCard(empty: kind == .empty && !dashboard.editing))
+        .arrive(index)
+    }
+}
+
+/// A widget's card: lifts a little under the pointer, like the tiles of the other modules.
+private struct WidgetCard: ViewModifier {
+    let empty: Bool
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .background(empty ? Color.clear : Color.white.opacity(hovering ? 0.11 : 0.08), in: RoundedRectangle(cornerRadius: 16))
+            .offset(y: hovering && !empty && !reduceMotion ? -1 : 0)
+            .animation(.spring(duration: 0.25), value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The next meeting, over the widgets, only when it is close: from fifteen minutes before until it ends.
+private struct MeetingBanner: View {
+    @ObservedObject var agenda: Agenda
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(context.date) < 15 * 60 {
+                let left = start.timeIntervalSince(context.date)
+                BannerSlot(key: next.id + (left <= 0 ? "now" : "")) {
+                    BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300,
+                               title: left <= 0 ? L("Adesso: ", "Now: ") + next.title : "\(countdown(to: start).capitalizedFirst): \(next.title)",
+                               detail: "\(timeText(start))–\(next.end.map(timeText) ?? "")" + (next.location.isEmpty ? "" : " · \(next.location)")) {
+                        if let link = next.link { Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) } }
+                    }
+                }
+                .frame(height: 46)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+    }
+}
+
+extension WidgetKind {
+    /// The colour of the widget's icon: the colour of the module it comes from, where there is one.
+    var tint: Color {
+        switch self {
+        case .events: return Module.calendar.color
+        case .reminders: return Module.todo.color
+        case .weather: return .yellow
+        case .nowPlaying: return .pink
+        case .launcher, .launcherWide: return .blue
+        case .shortcuts: return .indigo
+        case .quote: return .mint
+        case .dayProgress: return Module.day.color
+        case .screenTime: return Module.screenTime.color
+        case .quickActions: return .cyan
+        case .pomodoro: return .orange
+        case .system: return Module.system.color
+        case .mirror: return .gray
+        case .note: return Module.notes.color
+        case .limits: return .orange
+        case .empty: return .clear
+        }
     }
 }
 
