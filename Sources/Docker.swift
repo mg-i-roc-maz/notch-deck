@@ -59,13 +59,21 @@ enum DockerCLI {
         return result.status == 0 ? parse(result.output) : nil
     }
 
-    /// Everything docker can prune: stopped containers, unused images, networks and volumes (named ones too), build cache.
-    static func prune(_ docker: String) {
+    /// The prune commands for the chosen kinds (the Type column of `docker system df`), in the order that frees the most:
+    /// containers first, so the images and volumes they held become unused too.
+    static func pruneCommands(_ kinds: Set<String>) -> [[String]] {
+        let order: [(kind: String, commands: [[String]])] = [
+            ("Containers", [["container", "prune", "--force"], ["network", "prune", "--force"]]),
+            ("Images", [["image", "prune", "--all", "--force"]]),
+            ("Local Volumes", [["volume", "prune", "--all", "--force"]]),
+            ("Build Cache", [["builder", "prune", "--all", "--force"]]),
+        ]
+        return order.filter { kinds.contains($0.kind) }.flatMap(\.commands)
+    }
+
+    /// Prunes the chosen kinds: stopped containers (and unused networks), unused images, unused volumes (named ones too), build cache.
+    static func prune(_ docker: String, kinds: Set<String>) {
         let env = environment(for: docker)
-        for arguments in [["system", "prune", "--all", "--volumes", "--force"],
-                          ["volume", "prune", "--all", "--force"],
-                          ["builder", "prune", "--all", "--force"]] {
-            _ = runTool(docker, arguments, timeout: 900, environment: env)
-        }
+        for arguments in pruneCommands(kinds) { _ = runTool(docker, arguments, timeout: 900, environment: env) }
     }
 }
