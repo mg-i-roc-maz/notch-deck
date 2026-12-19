@@ -98,7 +98,7 @@ final class Terminals: ObservableObject {
             // An app asked to activate by a script is often ignored since macOS 14, as NotchDeck is not the active app:
             // opening it through Launch Services always brings it to the front.
             if let target, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
             }
         }
     }
