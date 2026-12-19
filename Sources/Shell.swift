@@ -2,11 +2,15 @@ import Foundation
 
 /// Runs a tool (10 s timeout by default) and returns exit status and standard output.
 /// - input: written to standard input, for values that must not show up in the process list.
+/// - environment, directory: for the tool's process; nil keeps the app's own.
 func runTool(_ path: String, _ arguments: [String], timeout: TimeInterval = 10,
-             input: String? = nil) -> (status: Int32, output: String) {
+             input: String? = nil, environment: [String: String]? = nil,
+             directory: URL? = nil) -> (status: Int32, output: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = arguments
+    if let environment { process.environment = environment }
+    if let directory { process.currentDirectoryURL = directory }
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice

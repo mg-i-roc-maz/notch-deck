@@ -3,7 +3,7 @@ import EventKit
 
 /// The sections of the panel, reached from the icon bar.
 enum Module: String, CaseIterable, Identifiable {
-    case today, calendar, todo, notes, shelf, day, health, screenTime, system, dev, settings
+    case today, calendar, todo, notes, language, shelf, day, health, screenTime, system, dev, settings
     var id: String { rawValue }
 
     var icon: String {
@@ -12,6 +12,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .calendar: return "calendar"
         case .todo: return "checklist"
         case .notes: return "note.text"
+        case .language: return "translate"
         case .shelf: return "tray.and.arrow.down"
         case .day: return "chart.bar.doc.horizontal"
         case .health: return "heart"
@@ -28,6 +29,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .calendar: return L("Calendario", "Calendar")
         case .todo: return L("Da fare", "To do")
         case .notes: return L("Note", "Notes")
+        case .language: return L("Lingua", "Language")
         case .shelf: return "Shelf"
         case .day: return L("Avanzamento giornata", "Day progress")
         case .health: return L("Salute", "Health")

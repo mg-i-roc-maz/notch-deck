@@ -14,8 +14,8 @@ final class Model: ObservableObject {
     /// Drives the spring out of the notch: false while collapsed, true once open.
     @Published var shown = false
     var draftInProgress: Bool { !draft.isEmpty }
-    /// Keeps the panel open while a note is being written or files are being shared.
-    var keepOpen: Bool { draftInProgress || shelf.busy }
+    /// Keeps the panel open while a note is being written, files are being shared or a translation is on its way.
+    var keepOpen: Bool { draftInProgress || shelf.busy || languageTools.busy }
 
     let settings = Settings()
     let agenda = Agenda()
@@ -31,6 +31,7 @@ final class Model: ObservableObject {
     let updater = Updater()
     let dashboard = Dashboard()
     let media = Media()
+    let languageTools = LanguageTools()
     /// Created at launch so Keep awake comes back after a restart.
     let quickActions = QuickActions()
     lazy var weather = Weather(settings: settings)
@@ -92,7 +93,7 @@ final class Model: ObservableObject {
             vpn.refresh()
         case .notes:
             notes.syncIfDue()
-        case .shelf, .health, .screenTime, .settings:
+        case .shelf, .language, .health, .screenTime, .settings:
             break
         }
     }

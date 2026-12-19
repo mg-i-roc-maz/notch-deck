@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.9"
+VERSION="0.10"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -69,7 +69,8 @@ SWIFT
 xcrun swiftc Sources/DiskScan.swift build/main.swift -o build/disk-test
 build/disk-test
 rm build/disk-test build/main.swift
-xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
+# Translation exists from macOS 15: weak-linked, so the app still starts on 14.
+xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 -Xlinker -weak_framework -Xlinker Translation Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
 # Ad-hoc signing ties the identity to the binary hash, so every build would lose the Privacy permissions: tie it to the bundle id.
 codesign --force --sign - --requirements '=designated => identifier "it.rocco.notchdeck"' "$APP"
 echo "Built: $PWD/$APP"
