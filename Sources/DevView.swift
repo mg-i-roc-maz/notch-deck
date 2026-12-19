@@ -44,11 +44,7 @@ struct DevView: View {
                     }
                 }
                 .frame(maxHeight: 84)
-                HStack(spacing: 6) {
-                    Chip(title: L("Vai al Terminale", "Go to Terminal"), color: color.opacity(0.35)) { terminals.openApp() }
-                        .help(L("Porta in primo piano l'app del terminale", "Bring the terminal app to the front"))
-                    Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
-                }
+                Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
                 HStack {
                     SectionLabel("HOSTSSWAP")
                     Spacer()
@@ -150,9 +146,7 @@ struct DevView: View {
         } else {
             BannerSlot(key: "idle") {
                 BannerCard(icon: "chevron.left.forwardslash.chevron.right", color: color, title: L("Nessuna VPN connessa", "No VPN connected"),
-                           detail: L("Nessun comando in esecuzione", "No command running")) {
-                    Chip(title: L("Vai al Terminale", "Go to Terminal")) { terminals.openApp() }
-                }
+                           detail: L("Nessun comando in esecuzione", "No command running")) { EmptyView() }
             }
         }
     }
@@ -167,12 +161,17 @@ struct DevView: View {
                 Spacer()
                 Text(session.busy ? L("in esecuzione", "running") : L("pronto", "idle"))
                     .font(.system(size: 11)).foregroundStyle(session.busy ? .green : .secondary)
+                // Play: go to this terminal.
+                Image(systemName: "play.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(color)
+                    .frame(width: 22, height: 22)
+                    .background(color.opacity(0.2), in: Circle())
             }
             .frame(height: 24)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(L("Porta in primo piano", "Bring to front"))
+        .buttonStyle(PressStyle())
+        .help(L("Vai a questo terminale", "Go to this terminal"))
+        .accessibilityLabel(L("Vai a \(session.command)", "Go to \(session.command)"))
     }
 }
 
