@@ -14,6 +14,8 @@ final class Terminals: ObservableObject {
     @Published private(set) var sessions: [Session] = []
     /// The last ▶ could not reach Terminal or iTerm2: macOS has not given the app the Automation permission.
     @Published private(set) var needsPermission = false
+    /// What the last ▶ could not do, shown under the list.
+    @Published private(set) var notice: String?
     private var loading = false
 
     func refresh() {
@@ -44,6 +46,10 @@ final class Terminals: ObservableObject {
     /// Brings the window or tab that owns this tty to the front (Terminal or iTerm2).
     func focus(_ session: Session) {
         let tty = "/dev/" + session.id
+        // Since macOS 14 only the active app can hand the front to another one. The click on the panel does not make
+        // NotchDeck active (the panel never takes focus), so it is made active now, while the click still counts.
+        NSApp.activate(ignoringOtherApps: true)
+        notice = nil
         // Each script only picks the window and the tab, and says whether it found them.
         var scripts: [(bundle: String, script: String)] = []
         if isRunning("com.apple.Terminal") {
@@ -56,6 +62,7 @@ final class Terminals: ObservableObject {
                                 set miniaturized of w to false
                                 set selected of t to true
                                 set index of w to 1
+                                set frontmost of w to true
                                 return "found"
                             end if
                         end repeat
@@ -89,17 +96,39 @@ final class Terminals: ObservableObject {
         let found = scripts
         Task { @MainActor in
             let answers = await Task.detached {
-                found.map { (bundle: $0.bundle, answer: runTool("/usr/bin/osascript", ["-e", $0.script, tty], timeout: 30, errors: true)) }
+                found.map { (bundle: $0.bundle, script: $0.script, answer: runTool("/usr/bin/osascript", ["-e", $0.script, tty], timeout: 30, errors: true)) }
             }.value
             needsPermission = answers.contains { $0.answer.output.contains("-1743") }
             // The app that holds the tab, or else any terminal that is open.
-            let target = answers.first { $0.answer.status == 0 && $0.answer.output.contains("found") }?.bundle
-                ?? found.first?.bundle
-            // An app asked to activate by a script is often ignored since macOS 14, as NotchDeck is not the active app:
-            // opening it through Launch Services always brings it to the front.
-            if let target, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
+            let hit = answers.first { $0.answer.status == 0 && $0.answer.output.contains("found") }
+            let target = hit?.bundle ?? found.first?.bundle
+            if found.isEmpty {
+                notice = L("Né Terminale né iTerm2 sono aperti", "Neither Terminal nor iTerm2 is open")
+            } else if hit == nil, !needsPermission {
+                let error = answers.first { $0.answer.status != 0 }?.answer.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                notice = error.map { L("Terminale: ", "Terminal: ") + $0 }
+                    ?? L("Scheda \(session.id) non trovata", "Tab \(session.id) not found")
+            }
+            guard let target else { return }
+            // A tab on another desktop is reached only if macOS switches desktops for the app that comes forward
+            // (Mission Control: "When switching to an application, switch to a Space with open windows for the application").
+            if hit != nil, UserDefaults(suiteName: "com.apple.dock")?.object(forKey: "workspaces-auto-swoosh") as? Bool == false {
+                notice = L("Se la scheda è su un'altra scrivania: Mission Control › \"Passa a uno spazio con finestre aperte per l'app\"",
+                           "If the tab is on another desktop: Mission Control › \"switch to a Space with open windows for the application\"")
+            }
+            // Hand the front over, as the active app, then ask the terminal to come forward; Launch Services as a last resort.
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: target)
+            let activated = NSRunningApplication.runningApplications(withBundleIdentifier: target).first?.activate() ?? false
+            if !activated, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
             }
+            // A background app's window order does not count when it comes forward: it shows the window it had in front,
+            // whichever tab was asked for. Once the terminal is the active app, the same script raises the chosen window,
+            // and macOS goes to its desktop.
+            guard let hit else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            let script = hit.script
+            _ = await Task.detached { runTool("/usr/bin/osascript", ["-e", script, tty], timeout: 30) }.value
         }
     }
 

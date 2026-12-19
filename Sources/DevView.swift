@@ -44,6 +44,7 @@ struct DevView: View {
                     }
                 }
                 .frame(maxHeight: 84)
+                if let notice = terminals.notice { Text(notice).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
                 Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
                 HStack {
                     SectionLabel("HOSTSSWAP")
