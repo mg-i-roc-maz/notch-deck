@@ -26,6 +26,10 @@ final class VPN: ObservableObject {
     @Published private(set) var summary = ""
     @Published private(set) var needsPermission = false
     @Published private(set) var wireGuardEmpty = false
+    /// The Tunnelblick configuration whose automatic login form is open in the panel.
+    @Published var editingLogin: String?
+    /// Something typed in that form: the panel stays open until it is saved or cancelled.
+    var loginDraft = false
     private var pending: Set<String> = []
     private var loading = false
 
