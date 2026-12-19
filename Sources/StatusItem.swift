@@ -8,6 +8,11 @@ final class StatusItem {
     private let model: Model
     private var timer: Timer?
     private var shown: String?
+    private var ticks = 0
+    /// Seconds each connected VPN stays on screen before the next one, when more than one is connected.
+    private static let vpnSeconds = 3
+    /// The VPN list is otherwise read only while the panel is open, so it is read again this often.
+    private static let vpnRefreshSeconds = 30
 
     init(model: Model, menu: NSMenu) {
         self.model = model
@@ -17,6 +22,7 @@ final class StatusItem {
             button.imagePosition = .imageLeading
             button.setAccessibilityLabel("NotchDeck")
         }
+        model.vpn.refresh()
         update()
         // Once a second is enough for the countdowns and costs nothing when the text does not change.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -35,8 +41,20 @@ final class StatusItem {
         return image
     }
 
-    /// What is in progress right now, the most pressing first; nil when nothing is.
+    /// What is next to the icon: the task in progress, otherwise the connected VPNs taking turns.
     var activity: String? {
+        if let task { return task }
+        let connected = connectedVPNs
+        guard !connected.isEmpty else { return nil }
+        let index = Int(Date().timeIntervalSince1970) / Self.vpnSeconds % connected.count
+        let position = connected.count > 1 ? " \(index + 1)/\(connected.count)" : ""
+        return "VPN \(connected[index])\(position)"
+    }
+
+    var connectedVPNs: [String] { model.vpn.connections.filter { $0.state == .on }.map(\.name) }
+
+    /// What is in progress right now, the most pressing first; nil when nothing is.
+    var task: String? {
         let now = Date()
         if let activity = model.health.activity {
             return "\(activity.kind.title) \(Self.clock(activity.end.timeIntervalSince(now)))"
@@ -57,6 +75,8 @@ final class StatusItem {
     }
 
     private func update() {
+        ticks += 1
+        if ticks % Self.vpnRefreshSeconds == 0 { model.vpn.refresh() }
         let text = activity
         guard text != shown, let button = item.button else { return }
         shown = text
