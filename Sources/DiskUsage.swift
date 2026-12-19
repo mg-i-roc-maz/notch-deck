@@ -83,9 +83,25 @@ final class DiskUsage: ObservableObject {
     /// nil until checked; false when Docker is installed but not running.
     @Published private(set) var dockerRunning: Bool?
     @Published private(set) var dockerBusy = false
+    /// The kinds to prune (images, containers, volumes, build cache), chosen in the Docker tab.
+    @Published var dockerSelected: Set<String> = []
 
     var dockerSize: Int64 { dockerItems.reduce(0) { $0 + $1.size } }
-    var dockerReclaimable: Int64 { dockerItems.reduce(0) { $0 + $1.reclaimable } }
+    /// The chosen kinds, in the order they are pruned.
+    var dockerSelectedItems: [DockerItem] {
+        DockerCLI.pruneOrder.compactMap { kind in dockerItems.first { $0.id == kind && dockerSelected.contains(kind) } }
+    }
+    /// Images or volumes are chosen and there are stopped containers: those go first, so Containers stays ticked.
+    var dockerContainersRequired: Bool {
+        !dockerSelected.isDisjoint(with: DockerCLI.needsContainers) && dockerItems.contains { $0.id == "Containers" && $0.reclaimable > 0 }
+    }
+
+    /// Ticks or clears a kind; ticking images or volumes ticks the stopped containers too, which are pruned before them.
+    func setDocker(_ kind: String, _ on: Bool) {
+        if on { dockerSelected.insert(kind) } else { dockerSelected.remove(kind) }
+        if dockerContainersRequired { dockerSelected.insert("Containers") }
+    }
+    var dockerReclaimable: Int64 { dockerSelectedItems.reduce(0) { $0 + $1.reclaimable } }
 
     func scanDocker() {
         guard let docker, !dockerBusy else { return }
@@ -96,23 +112,28 @@ final class DiskUsage: ObservableObject {
                 self.dockerItems = items ?? []
                 self.dockerRunning = items != nil
                 self.dockerBusy = false
+                // Only what is still there and can still be freed stays selected.
+                self.dockerSelected.formIntersection(self.dockerItems.filter { $0.reclaimable > 0 }.map(\.id))
             }
         }
     }
 
     func pruneDocker() {
-        guard let docker, !dockerBusy else { return }
+        guard let docker, !dockerBusy, !dockerSelected.isEmpty else { return }
+        let kinds = dockerSelected
         let before = dockerReclaimable
         dockerBusy = true
+        dockerSelected = []
         message = ""
         Task.detached {
-            DockerCLI.prune(docker)
+            DockerCLI.prune(docker, kinds: kinds)
             let items = DockerCLI.usage(docker)
             await MainActor.run {
                 self.dockerItems = items ?? []
                 self.dockerRunning = items != nil
                 self.dockerBusy = false
-                let freed = max(before - (items ?? []).reduce(0) { $0 + $1.reclaimable }, 0)
+                let after = (items ?? []).filter { kinds.contains($0.id) }.reduce(Int64(0)) { $0 + $1.reclaimable }
+                let freed = max(before - after, 0)
                 self.message = L("Docker: liberati \(gigabytes(freed))", "Docker: freed \(gigabytes(freed))")
             }
         }

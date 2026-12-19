@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.21"
+VERSION="0.23"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -81,6 +81,14 @@ let items = DockerCLI.parse("Images\t2.5GB\t1.2GB (48%)\nContainers\t0B\t0B\nLoc
 precondition(items.map(\.kind) == ["Images", "Containers", "Local Volumes", "Build Cache"], "\(items)")
 precondition(items[0].size == 2_500_000_000 && items[0].reclaimable == 1_200_000_000)
 precondition(items[3].reclaimable == 1_000_000_000, "reclaimable never above the size")
+// Only the chosen kinds are pruned, containers before images and volumes.
+precondition(DockerCLI.pruneCommands([]).isEmpty)
+precondition(DockerCLI.pruneCommands(["Build Cache"]) == [["builder", "prune", "--all", "--force"]])
+let order = DockerCLI.pruneCommands(["Local Volumes", "Images", "Containers"]).map { $0[0] }
+precondition(order == ["container", "network", "image", "volume"], "\(order)")
+// Images or volumes alone: the stopped containers holding them go first.
+precondition(DockerCLI.pruneCommands(["Images"]).map { $0[0] } == ["container", "network", "image"])
+precondition(DockerCLI.pruneCommands(["Build Cache", "Local Volumes"]).map { $0[0] } == ["container", "network", "volume", "builder"])
 print("Docker report ok")
 SWIFT
 xcrun swiftc Sources/Docker.swift Sources/Shell.swift build/main.swift -o build/docker-test

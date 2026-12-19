@@ -59,13 +59,29 @@ enum DockerCLI {
         return result.status == 0 ? parse(result.output) : nil
     }
 
-    /// Everything docker can prune: stopped containers, unused images, networks and volumes (named ones too), build cache.
-    static func prune(_ docker: String) {
+    /// An image or volume still held by a stopped container is not pruned: those containers have to go first.
+    static let needsContainers: Set<String> = ["Images", "Local Volumes"]
+
+    /// The order of pruning, which is also the order of the confirmation: containers, images, then the rest.
+    static let pruneOrder = ["Containers", "Images", "Local Volumes", "Build Cache"]
+
+    /// The prune commands for the chosen kinds (the Type column of `docker system df`), in order:
+    /// stopped containers first, also when only images or volumes are chosen, so what they held becomes unused; then images, then the rest.
+    static func pruneCommands(_ chosen: Set<String>) -> [[String]] {
+        var kinds = chosen
+        if !kinds.isDisjoint(with: needsContainers) { kinds.insert("Containers") }
+        let order: [(kind: String, commands: [[String]])] = [
+            ("Containers", [["container", "prune", "--force"], ["network", "prune", "--force"]]),
+            ("Images", [["image", "prune", "--all", "--force"]]),
+            ("Local Volumes", [["volume", "prune", "--all", "--force"]]),
+            ("Build Cache", [["builder", "prune", "--all", "--force"]]),
+        ]
+        return order.filter { kinds.contains($0.kind) }.flatMap(\.commands)
+    }
+
+    /// Prunes the chosen kinds: stopped containers (and unused networks), unused images, unused volumes (named ones too), build cache.
+    static func prune(_ docker: String, kinds: Set<String>) {
         let env = environment(for: docker)
-        for arguments in [["system", "prune", "--all", "--volumes", "--force"],
-                          ["volume", "prune", "--all", "--force"],
-                          ["builder", "prune", "--all", "--force"]] {
-            _ = runTool(docker, arguments, timeout: 900, environment: env)
-        }
+        for arguments in pruneCommands(kinds) { _ = runTool(docker, arguments, timeout: 900, environment: env) }
     }
 }
