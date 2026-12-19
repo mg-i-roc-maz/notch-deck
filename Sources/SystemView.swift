@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// CPU, memory and storage as three rings, live; the heaviest caches to move to the Trash.
+/// CPU, memory and storage as three rings, live; the heaviest caches to move to the Trash;
+/// Docker's images, containers, volumes and build cache to prune, when Docker is installed.
 struct SystemView: View {
     @ObservedObject var system: SystemStats
     @ObservedObject var disk: DiskUsage
     /// Which confirmation the banner is asking.
     @State private var confirming: Confirm?
+    /// Caches or Docker, in the middle column.
+    @State private var pane: Pane = .caches
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private enum Confirm { case move, empty }
+    private enum Confirm { case move, empty, docker }
+    private enum Pane { case caches, docker }
     private let color = Module.system.color
 
     var body: some View {
@@ -39,7 +43,11 @@ struct SystemView: View {
                     }
                 }
                 .frame(width: 130)
-                caches.frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 6) {
+                    paneSwitch
+                    if pane == .docker && disk.docker != nil { dockerPane } else { caches }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
                     StatTile(value: disk.scanning ? "…" : "↻", title: L("Analizza", "Scan"), color: .white) { disk.scan() }
                         .frame(height: 60).disabled(disk.scanning)
@@ -60,18 +68,16 @@ struct SystemView: View {
     /// A confirmation, a warning above 90%, or all clear.
     @ViewBuilder private var banner: some View {
         if let confirming {
-            BannerSlot(key: confirming == .move ? "move" : "empty") {
-                BannerCard(icon: "trash", color: .orange, pulse: true,
-                           title: confirming == .move
-                               ? L("Spostare \(disk.selected.count) elementi (\(gigabytes(disk.selectedBytes))) nel Cestino?",
-                                   "Move \(disk.selected.count) items (\(gigabytes(disk.selectedBytes))) to the Trash?")
-                               : L("Svuotare il Cestino?", "Empty the Trash?"),
-                           detail: confirming == .move ? L("Le cache si ricreano quando servono", "Caches are rebuilt when needed")
-                                                       : L("Non si può annullare", "This cannot be undone")) {
+            BannerSlot(key: "\(confirming)") {
+                BannerCard(icon: "trash", color: .orange, pulse: true, title: confirmTitle(confirming), detail: confirmDetail(confirming)) {
                     Chip(title: L("Annulla", "Cancel")) { self.confirming = nil }
-                    Chip(title: confirming == .move ? L("Sposta", "Move") : L("Svuota", "Empty"), color: .red.opacity(0.7)) {
+                    Chip(title: confirmAction(confirming), color: .red.opacity(0.7)) {
                         self.confirming = nil
-                        if confirming == .move { disk.trashSelected() } else { disk.emptyTrash() }
+                        switch confirming {
+                        case .move: disk.trashSelected()
+                        case .empty: disk.emptyTrash()
+                        case .docker: disk.pruneDocker()
+                        }
                     }
                 }
             }
@@ -92,6 +98,32 @@ struct SystemView: View {
         }
     }
 
+    private func confirmTitle(_ confirm: Confirm) -> String {
+        switch confirm {
+        case .move: return L("Spostare \(disk.selected.count) elementi (\(gigabytes(disk.selectedBytes))) nel Cestino?",
+                      "Move \(disk.selected.count) items (\(gigabytes(disk.selectedBytes))) to the Trash?")
+        case .empty: return L("Svuotare il Cestino?", "Empty the Trash?")
+        case .docker: return L("Liberare \(gigabytes(disk.dockerReclaimable)) con Docker?", "Free \(gigabytes(disk.dockerReclaimable)) with Docker?")
+        }
+    }
+
+    private func confirmDetail(_ confirm: Confirm) -> String {
+        switch confirm {
+        case .move: return L("Le cache si ricreano quando servono", "Caches are rebuilt when needed")
+        case .empty: return L("Non si può annullare", "This cannot be undone")
+        case .docker: return L("Container fermi, immagini, reti e volumi non usati, build cache. Non si può annullare",
+                        "Stopped containers, unused images, networks and volumes, build cache. This cannot be undone")
+        }
+    }
+
+    private func confirmAction(_ confirm: Confirm) -> String {
+        switch confirm {
+        case .move: return L("Sposta", "Move")
+        case .empty: return L("Svuota", "Empty")
+        case .docker: return L("Libera", "Free")
+        }
+    }
+
     private var warning: String? {
         if system.disk > 90 { return L("Disco quasi pieno: \(Int(system.disk))%", "Storage almost full: \(Int(system.disk))%") }
         if system.ram > 90 { return L("Memoria al \(Int(system.ram))%", "Memory at \(Int(system.ram))%") }
@@ -101,10 +133,6 @@ struct SystemView: View {
 
     private var caches: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                SectionLabel(L("CACHE", "CACHES"))
-                if disk.scanning { ProgressView().controlSize(.mini) }
-            }
             if !disk.scanned {
                 Muted(disk.scanning ? L("Analisi delle cache…", "Scanning the caches…") : L("Tocca Analizza per cercare le cache più pesanti", "Tap Scan to find the heaviest caches"))
                     .fixedSize(horizontal: false, vertical: true)
@@ -120,6 +148,81 @@ struct SystemView: View {
                     Muted(L("\(gigabytes(disk.selectedBytes)) selezionati", "\(gigabytes(disk.selectedBytes)) selected"))
                 }
             }
+        }
+    }
+
+    /// CACHE, and DOCKER next to it when Docker is installed: the selected one is in the module colour.
+    private var paneSwitch: some View {
+        HStack(spacing: 10) {
+            paneLabel(L("CACHE", "CACHES"), .caches)
+            if disk.docker != nil { paneLabel("DOCKER", .docker) }
+            if disk.scanning || disk.dockerBusy { ProgressView().controlSize(.mini) }
+        }
+    }
+
+    private func paneLabel(_ text: String, _ target: Pane) -> some View {
+        let on = pane == target || disk.docker == nil
+        return Button {
+            pane = target
+            confirming = nil
+            if target == .docker && disk.dockerRunning != true { disk.scanDocker() }
+        } label: {
+            Text(text).font(.system(size: 11, weight: .semibold)).tracking(0.6)
+                .foregroundStyle(on ? color : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Images, containers, volumes and build cache: size, what prune can free, and the button to free it.
+    @ViewBuilder private var dockerPane: some View {
+        if disk.dockerRunning == nil {
+            Muted(L("Lettura di Docker…", "Reading Docker…"))
+        } else if disk.dockerRunning == false {
+            Muted(L("Docker non è avviato", "Docker is not running")).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                if ["Docker", "OrbStack"].contains(where: { FileManager.default.fileExists(atPath: "/Applications/\($0).app") }) {
+                    Chip(title: L("Avvia", "Start")) { disk.startDocker() }
+                }
+                Chip(title: L("Riprova", "Retry")) { disk.scanDocker() }
+            }
+        } else {
+            LeadingStack(spacing: 5) {
+                ForEach(Array(disk.dockerItems.enumerated()), id: \.element.id) { index, item in dockerRow(item, index).arrive(index) }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Chip(title: L("Libera \(gigabytes(disk.dockerReclaimable))", "Free \(gigabytes(disk.dockerReclaimable))"),
+                     color: confirming == .docker ? color.opacity(0.5) : chipColor) {
+                    if disk.dockerReclaimable > 0 { confirming = .docker }
+                }
+                .disabled(disk.dockerReclaimable == 0 || disk.dockerBusy)
+                Muted(L("\(gigabytes(disk.dockerSize)) in uso", "\(gigabytes(disk.dockerSize)) used"))
+            }
+        }
+    }
+
+    private func dockerRow(_ item: DockerItem, _ index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(dockerName(item.kind)).font(.system(size: 12))
+                Spacer()
+                Text(L("\(gigabytes(item.reclaimable)) di \(gigabytes(item.size))", "\(gigabytes(item.reclaimable)) of \(gigabytes(item.size))"))
+                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            GrowBar(value: Double(item.reclaimable) / Double(max(item.size, 1)), color: color, delay: Double(index) * 0.08)
+        }
+        .accessibilityElement(children: .combine)
+        .help(L("Liberabile di quanto occupa", "Reclaimable of what it takes"))
+    }
+
+    private func dockerName(_ kind: String) -> String {
+        switch kind {
+        case "Images": return L("Immagini", "Images")
+        case "Containers": return "Container"
+        case "Local Volumes": return L("Volumi", "Volumes")
+        case "Build Cache": return "Build cache"
+        default: return kind
         }
     }
 
