@@ -25,13 +25,18 @@ struct Login: Codable {
          kSecAttrAccount as String: name]
     }
 
-    static func load(_ name: String) -> Login? {
+    /// Every way into the Keychain item goes through Touch ID or the Mac password first: reading, saving and removing.
+    enum Access { case cancelled, unreadable, done }
+
+    /// Asks for Touch ID or the Mac password, then reads the login. nil with .cancelled or .unreadable.
+    static func load(_ name: String, reason: String) async -> (Login?, Access) {
+        guard await confirm(reason) else { return (nil, .cancelled) }
         var request = query(name)
         request[kSecReturnData as String] = true
         var result: AnyObject?
         guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(Login.self, from: data)
+              let data = result as? Data, let login = try? JSONDecoder().decode(Login.self, from: data) else { return (nil, .unreadable) }
+        return (login, .done)
     }
 
     /// True only when the Mac has a login password: without one, anyone at the Mac could read the Keychain item.
@@ -40,8 +45,9 @@ struct Login: Codable {
         return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
     }
 
-    func save(_ name: String) -> Bool {
-        guard Login.passwordSet, let data = try? JSONEncoder().encode(self) else { return false }
+    func save(_ name: String) async -> Access {
+        guard Login.passwordSet, let data = try? JSONEncoder().encode(self) else { return .unreadable }
+        guard await Login.confirm(L("salvare l'accesso di \(name)", "save the login of \(name)")) else { return .cancelled }
         // Update in place, so a failed write never loses the login already stored.
         var status = SecItemUpdate(Login.query(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
@@ -49,20 +55,22 @@ struct Login: Codable {
             item[kSecValueData as String] = data
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { return false }
+        guard status == errSecSuccess else { return .unreadable }
         if !Login.configured.contains(name) {
             UserDefaults.standard.set(Login.configured + [name], forKey: Login.listKey)
         }
+        return .done
+    }
+
+    static func remove(_ name: String) async -> Bool {
+        guard await confirm(L("rimuovere l'accesso di \(name)", "remove the login of \(name)")) else { return false }
+        SecItemDelete(query(name) as CFDictionary)
+        UserDefaults.standard.set(configured.filter { $0 != name }, forKey: listKey)
         return true
     }
 
-    static func remove(_ name: String) {
-        SecItemDelete(query(name) as CFDictionary)
-        UserDefaults.standard.set(configured.filter { $0 != name }, forKey: listKey)
-    }
-
     /// Touch ID, Apple Watch or the Mac password.
-    static func confirm(_ reason: String) async -> Bool {
+    private static func confirm(_ reason: String) async -> Bool {
         (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 }
@@ -154,7 +162,9 @@ struct LoginPane: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     if exists {
-                        Chip(title: L("Rimuovi", "Remove"), color: Color.red.opacity(0.35)) { Login.remove(name); close() }
+                        Chip(title: L("Rimuovi", "Remove"), color: Color.red.opacity(0.35)) {
+                            Task { @MainActor in if await Login.remove(name) { close() } }
+                        }
                     }
                     Spacer(minLength: 0)
                     Chip(title: L("Annulla", "Cancel"), action: close)
@@ -219,8 +229,8 @@ struct LoginPane: View {
     /// Fills the form with what is saved, so a single value can be changed and the rest kept.
     private func edit() {
         Task { @MainActor in
-            guard await Login.confirm(L("modificare l'accesso di \(name)", "edit the login of \(name)")) else { return }
-            guard let login = Login.load(name) else { unreadable = true; return }
+            let (found, access) = await Login.load(name, reason: L("modificare l'accesso di \(name)", "edit the login of \(name)"))
+            guard let login = found else { unreadable = access == .unreadable; return }
             username = login.username
             fixed = login.fixed
             key = login.totp.text
@@ -233,6 +243,12 @@ struct LoginPane: View {
     private func save() {
         guard ready, let totp else { return }
         let login = Login(username: username, fixed: fixed, totp: totp, codeFirst: codeFirst)
-        if login.save(name) { close() } else { failed = true }
+        Task { @MainActor in
+            switch await login.save(name) {
+            case .done: close()
+            case .unreadable: failed = true
+            case .cancelled: break
+            }
+        }
     }
 }
