@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The cache report in the System module: heaviest cache folders, moved to the Trash on request.
+/// The cache report in the System module: heaviest cache folders, moved to the Trash on request,
+/// and, when Docker is installed, its images, containers, volumes and build cache, pruned on request.
 @MainActor
 final class DiskUsage: ObservableObject {
     @Published private(set) var entries: [DiskEntry] = []
@@ -17,6 +18,7 @@ final class DiskUsage: ObservableObject {
         guard !scanning else { return }
         scanning = true
         message = ""
+        scanDocker()
         let home = home
         Task.detached {
             let found = DiskScan.scan(home: home)
@@ -71,6 +73,59 @@ final class DiskUsage: ObservableObject {
     nonisolated private static func countTrash() -> Int? {
         let result = runTool("/usr/bin/osascript", ["-e", "tell application \"Finder\" to count items of trash"])
         return result.status == 0 ? Int(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) : nil
+    }
+
+    // MARK: Docker
+
+    /// The docker command, nil when Docker is not installed: then System shows no Docker part.
+    let docker = DockerCLI.path(home: FileManager.default.homeDirectoryForCurrentUser)
+    @Published private(set) var dockerItems: [DockerItem] = []
+    /// nil until checked; false when Docker is installed but not running.
+    @Published private(set) var dockerRunning: Bool?
+    @Published private(set) var dockerBusy = false
+
+    var dockerSize: Int64 { dockerItems.reduce(0) { $0 + $1.size } }
+    var dockerReclaimable: Int64 { dockerItems.reduce(0) { $0 + $1.reclaimable } }
+
+    func scanDocker() {
+        guard let docker, !dockerBusy else { return }
+        dockerBusy = true
+        Task.detached {
+            let items = DockerCLI.usage(docker)
+            await MainActor.run {
+                self.dockerItems = items ?? []
+                self.dockerRunning = items != nil
+                self.dockerBusy = false
+            }
+        }
+    }
+
+    func pruneDocker() {
+        guard let docker, !dockerBusy else { return }
+        let before = dockerReclaimable
+        dockerBusy = true
+        message = ""
+        Task.detached {
+            DockerCLI.prune(docker)
+            let items = DockerCLI.usage(docker)
+            await MainActor.run {
+                self.dockerItems = items ?? []
+                self.dockerRunning = items != nil
+                self.dockerBusy = false
+                let freed = max(before - (items ?? []).reduce(0) { $0 + $1.reclaimable }, 0)
+                self.message = L("Docker: liberati \(gigabytes(freed))", "Docker: freed \(gigabytes(freed))")
+            }
+        }
+    }
+
+    /// Docker Desktop or OrbStack, whichever is installed.
+    func startDocker() {
+        let app = ["Docker", "OrbStack"].first { FileManager.default.fileExists(atPath: "/Applications/\($0).app") }
+        guard let app else { return }
+        _ = runTool("/usr/bin/open", ["-a", app])
+        message = L("Avvio di \(app)…", "Starting \(app)…")
+        // The daemon needs a few seconds before it answers.
+        Task { try? await Task.sleep(for: .seconds(15)); scanDocker() }
     }
 
     nonisolated private static func freeBytes() -> Int64 {

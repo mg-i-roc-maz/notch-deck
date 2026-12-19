@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.16"
+VERSION="0.17"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -69,6 +69,23 @@ SWIFT
 xcrun swiftc Sources/DiskScan.swift build/main.swift -o build/disk-test
 build/disk-test
 rm build/disk-test build/main.swift
+# Check how Docker's report is read: sizes in powers of 1000, the percentage after the reclaimable space.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+precondition(DockerCLI.bytes("0B") == 0)
+precondition(DockerCLI.bytes("1.5kB") == 1_500)
+precondition(DockerCLI.bytes("2.345GB") == 2_345_000_000)
+precondition(DockerCLI.bytes("512MB (40%)") == 512_000_000)
+precondition(DockerCLI.bytes("n/a") == nil)
+let items = DockerCLI.parse("Images\t2.5GB\t1.2GB (48%)\nContainers\t0B\t0B\nLocal Volumes\t512MB\t512MB (100%)\nBuild Cache\t1GB\t2GB\nbroken line\n")
+precondition(items.map(\.kind) == ["Images", "Containers", "Local Volumes", "Build Cache"], "\(items)")
+precondition(items[0].size == 2_500_000_000 && items[0].reclaimable == 1_200_000_000)
+precondition(items[3].reclaimable == 1_000_000_000, "reclaimable never above the size")
+print("Docker report ok")
+SWIFT
+xcrun swiftc Sources/Docker.swift Sources/Shell.swift build/main.swift -o build/docker-test
+build/docker-test
+rm build/docker-test build/main.swift
 # Translation exists from macOS 15: weak-linked, so the app still starts on 14.
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 -Xlinker -weak_framework -Xlinker Translation Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
 # Ad-hoc signing ties the identity to the binary hash, so every build would lose the Privacy permissions: tie it to the bundle id.
