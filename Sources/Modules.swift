@@ -238,7 +238,12 @@ struct SettingsView: View {
             }
         }
         .toggleStyle(TrailingSwitch())
-        .frame(height: 300, alignment: .top)
+        .frame(height: Self.height, alignment: .top)
+    }
+
+    /// Taller than the other modules so the cards fit, but never past the screen under the menu bar.
+    private static var height: CGFloat {
+        min(560, max(300, (NSScreen.main?.visibleFrame.height ?? 900) - 200))
     }
 }
 
