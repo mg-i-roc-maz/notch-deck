@@ -9,6 +9,8 @@ struct SystemView: View {
     @State private var confirming: Confirm?
     /// Caches or Docker, in the middle column.
     @State private var pane: Pane = .caches
+    /// The row whose ⓘ is open (a cache path, or "docker:" and the kind): its details show under it.
+    @State private var info: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private enum Confirm { case move, empty, docker }
     private enum Pane { case caches, docker }
@@ -142,7 +144,16 @@ struct SystemView: View {
                 ScrollView {
                     LeadingStack(spacing: 4) {
                         if disk.entries.isEmpty { Muted(L("Nessuna cache pesante", "No heavy caches")) }
-                        ForEach(Array(disk.entries.enumerated()), id: \.element.id) { index, entry in row(entry).arrive(index) }
+                        ForEach(Array(disk.entries.enumerated()), id: \.element.id) { index, entry in
+                    VStack(alignment: .leading, spacing: 4) {
+                        row(entry)
+                        if info == entry.id {
+                            InfoCard(info: DiskInfo.cache(DiskScan.relative(entry.url, home: FileManager.default.homeDirectoryForCurrentUser), italian: isItalian),
+                                     color: color)
+                        }
+                    }
+                    .arrive(index)
+                }
                     }
                 }
                 if !disk.selected.isEmpty {
@@ -189,8 +200,16 @@ struct SystemView: View {
                 Chip(title: L("Riprova", "Retry")) { disk.scanDocker() }
             }
         } else {
-            LeadingStack(spacing: 5) {
-                ForEach(Array(disk.dockerItems.enumerated()), id: \.element.id) { index, item in dockerRow(item, index).arrive(index) }
+            ScrollView {
+                LeadingStack(spacing: 5) {
+                    ForEach(Array(disk.dockerItems.enumerated()), id: \.element.id) { index, item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            dockerRow(item, index)
+                            if info == "docker:" + item.id { InfoCard(info: DiskInfo.docker(item.kind, italian: isItalian), color: color) }
+                        }
+                        .arrive(index)
+                    }
+                }
             }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
@@ -230,6 +249,7 @@ struct SystemView: View {
                 Spacer()
                 Text(L("\(gigabytes(item.reclaimable)) di \(gigabytes(item.size))", "\(gigabytes(item.reclaimable)) of \(gigabytes(item.size))"))
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                infoButton("docker:" + item.id, dockerName(item.kind))
             }
             GrowBar(value: Double(item.reclaimable) / Double(max(item.size, 1)), color: color, delay: Double(index) * 0.08)
         }
@@ -251,6 +271,21 @@ struct SystemView: View {
         }
     }
 
+    /// ⓘ at the end of a row: opens or closes its details under it, one row at a time.
+    private func infoButton(_ id: String, _ name: String) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { info = info == id ? nil : id }
+        } label: {
+            Image(systemName: info == id ? "info.circle.fill" : "info.circle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(info == id ? color : Color.secondary)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L("Cos'è e cosa succede se lo cancelli", "What it is and what deleting it does"))
+        .accessibilityLabel(L("Informazioni su \(name)", "About \(name)"))
+    }
+
     private func dockerName(_ kind: String) -> String {
         switch kind {
         case "Images": return L("Immagini", "Images")
@@ -268,14 +303,34 @@ struct SystemView: View {
                 set: { on in if on { disk.selected.insert(entry.id) } else { disk.selected.remove(entry.id) }; confirming = nil }))
                 .toggleStyle(.checkbox).labelsHidden().tint(color)
                 .accessibilityLabel(path(entry))
-            Text(path(entry)).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+            Text(path(entry)).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).help(entry.url.path)
             Spacer()
             Text(gigabytes(entry.size)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+            infoButton(entry.id, path(entry))
         }
-        .help(entry.url.path)
     }
 
     private func path(_ entry: DiskEntry) -> String {
         "~/" + DiskScan.relative(entry.url, home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+}
+
+/// The details behind a row's ⓘ: what it is, and what deleting it does.
+private struct InfoCard: View {
+    let info: ItemInfo
+    let color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(info.what).font(.system(size: 11))
+            if !info.ifDeleted.isEmpty {
+                Label(info.ifDeleted, systemImage: "trash").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+        .transition(.opacity)
     }
 }

@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.22"
+VERSION="0.23"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -94,6 +94,25 @@ SWIFT
 xcrun swiftc Sources/Docker.swift Sources/Shell.swift build/main.swift -o build/docker-test
 build/docker-test
 rm build/docker-test build/main.swift
+# Check the texts behind the ⓘ of the cache and Docker rows.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+let xcode = DiskInfo.cache("Library/Developer/Xcode/DerivedData/NotchDeck-abcdefghij", italian: false)
+precondition(xcode.what.contains("project NotchDeck"), xcode.what)
+precondition(DiskInfo.cache("Library/Caches/com.spotify.client", italian: true).what.contains("Spotify"))
+precondition(DiskInfo.cache("Library/Caches/Homebrew", italian: false).what.contains("Homebrew"))
+precondition(DiskInfo.cache(".cache/huggingface", italian: false).ifDeleted.contains("GB"))
+let unknown = DiskInfo.cache("Library/Caches/com.example.FooBar", italian: false)
+precondition(unknown.what.contains("FooBar") && !unknown.ifDeleted.isEmpty, unknown.what)
+precondition(DiskInfo.cache("Library/Logs/Foo", italian: true).what.hasPrefix("Registri"))
+for kind in ["Images", "Containers", "Local Volumes", "Build Cache"] {
+    precondition(!DiskInfo.docker(kind, italian: true).ifDeleted.isEmpty, kind)
+}
+print("Disk info ok")
+SWIFT
+xcrun swiftc Sources/DiskInfo.swift build/main.swift -o build/info-test
+build/info-test
+rm build/info-test build/main.swift
 # Translation exists from macOS 15: weak-linked, so the app still starts on 14.
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 -Xlinker -weak_framework -Xlinker Translation Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
 # Ad-hoc signing ties the identity to the binary hash, so every build would lose the Privacy permissions: tie it to the bundle id.
