@@ -13,6 +13,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem = StatusItem(model: model, menu: menu)
+        model.health.onOpen = { [weak self] in
+            guard let self else { return }
+            self.model.module = .health
+            self.controller.openFromMenu()
+        }
     }
 
     /// A menu bar app has no menus of its own, and without these Cmd+V does nothing in text fields.
