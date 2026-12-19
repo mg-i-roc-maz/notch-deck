@@ -44,6 +44,29 @@ struct TOTP: Codable {
         return Data(bytes)
     }
 
+    /// Back to text the form accepts: the bare key, or an otpauth:// address when the settings are not the usual ones.
+    var text: String {
+        let key = TOTP.base32(secret)
+        guard digits != 6 || period != 30 || algorithm != .SHA1 else { return key }
+        return "otpauth://totp/?secret=\(key)&digits=\(digits)&period=\(period)&algorithm=\(algorithm.rawValue)"
+    }
+
+    static func base32(_ data: Data) -> String {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var bits = 0, value = 0
+        var text = ""
+        for byte in data {
+            value = (value << 8 | Int(byte)) & 0xFFFF
+            bits += 8
+            while bits >= 5 {
+                bits -= 5
+                text.append(alphabet[(value >> bits) & 0x1F])
+            }
+        }
+        if bits > 0 { text.append(alphabet[(value << (5 - bits)) & 0x1F]) }
+        return text
+    }
+
     func code(at date: Date = Date()) -> String {
         var counter = UInt64(date.timeIntervalSince1970 / Double(period)).bigEndian
         let message = Data(bytes: &counter, count: 8)

@@ -80,6 +80,9 @@ struct LoginPane: View {
     @State private var key = ""
     @State private var codeFirst = false
     @State private var failed = false
+    /// The saved values, once Touch ID let them into the form for editing.
+    @State private var loaded = false
+    @State private var unreadable = false
     @FocusState private var focused: Bool
     private let exists: Bool
 
@@ -99,7 +102,23 @@ struct LoginPane: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                SectionLabel(L("CREDENZIALI", "CREDENTIALS"))
+                HStack {
+                    SectionLabel(L("CREDENZIALI", "CREDENTIALS"))
+                    Spacer()
+                    if exists && secure && !loaded {
+                        Button(action: edit) {
+                            Label(L("Modifica", "Edit"), systemImage: "pencil")
+                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(color.opacity(0.16), in: Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                        .help(L("Carica i valori salvati per cambiarli, dopo Touch ID",
+                                "Load the saved values to change them, after Touch ID"))
+                    } else if unreadable {
+                        Text(L("Portachiavi non leggibile", "Keychain not readable")).font(.system(size: 11)).foregroundStyle(.orange)
+                    }
+                }
                 field("person") {
                     TextField(L("Nome utente", "Username"), text: $username).focused($focused)
                 }
@@ -195,6 +214,20 @@ struct LoginPane: View {
     private func spaced(_ code: String) -> String {
         let middle = code.index(code.startIndex, offsetBy: code.count / 2)
         return String(code[..<middle]) + " " + String(code[middle...])
+    }
+
+    /// Fills the form with what is saved, so a single value can be changed and the rest kept.
+    private func edit() {
+        Task { @MainActor in
+            guard await Login.confirm(L("modificare l'accesso di \(name)", "edit the login of \(name)")) else { return }
+            guard let login = Login.load(name) else { unreadable = true; return }
+            username = login.username
+            fixed = login.fixed
+            key = login.totp.text
+            codeFirst = login.codeFirst
+            loaded = true
+            unreadable = false
+        }
     }
 
     private func save() {

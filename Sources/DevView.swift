@@ -108,7 +108,7 @@ struct DevView: View {
                            detail: !Login.passwordSet
                                ? L("Imposta una password del Mac per salvare", "Set a Mac password to save")
                                : Login.configured.contains(name)
-                               ? L("Già configurato: salvando sostituisci i valori", "Already set up: saving replaces the values")
+                               ? L("Già configurato: Modifica carica i valori salvati", "Already set up: Edit loads the saved values")
                                : L("Un clic, Touch ID, e la VPN si connette da sola", "One click, Touch ID, and the VPN connects on its own")) {
                     RoundButton(symbol: "xmark", help: L("Chiudi", "Close")) { vpn.editingLogin = nil }
                 }
