@@ -1,7 +1,7 @@
 import AppKit
 
 enum VPNKind: String {
-    case tunnelblick, system, wgQuick
+    case tunnelblick, system, wgQuick, openVPN
 }
 
 enum VPNState {
@@ -45,7 +45,11 @@ final class VPN: ObservableObject {
             // Tunnelblick can take seconds to answer: it must not hold back the other sources.
             async let scripted = Task.detached { VPN.tunnelblick(running: tunnelblickRunning) }.value
             let others = await Task.detached { (VPN.system(), VPN.wgQuick()) }.value
-            if connections.isEmpty { publish(others.0 + others.1) }
+            let processes = await Task.detached { VPN.openVPNProcesses() }.value
+            let loose = processes.filter { $0.tunnelblick == nil }.map {
+                Connection(kind: .openVPN, name: $0.name, target: String($0.pid), detail: "OpenVPN", state: .on)
+            }
+            if connections.isEmpty { publish(others.0 + others.1 + loose) }
             var blick = await scripted
             // Tunnelblick did not answer (busy connecting, or the query timed out): the names read from disk
             // all say off, which would hide a VPN connected from Tunnelblick's own menu. Keep what it said last.
@@ -58,10 +62,20 @@ final class VPN: ObservableObject {
                     return copy
                 }
             }
-            publish(blick.connections + others.0 + others.1)
+            // An openvpn process started by Tunnelblick means that configuration is up, whatever Tunnelblick said or did not say.
+            let up = Set(processes.compactMap(\.tunnelblick))
+            blick.connections = blick.connections.map { found in
+                var copy = found
+                if up.contains(found.target) && copy.state == .off { copy.state = .on }
+                return copy
+            }
+            for name in up.sorted() where !blick.connections.contains(where: { $0.target == name }) {
+                blick.connections.append(Connection(kind: .tunnelblick, name: name, target: name, detail: "Tunnelblick", state: .on))
+            }
+            publish(blick.connections + others.0 + others.1 + loose)
             needsPermission = blick.denied
             wireGuardEmpty = wireGuardInstalled && !others.0.contains { $0.detail == "WireGuard" }
-            summary = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count)"
+            summary = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count) · OpenVPN \(loose.count)"
             loading = false
         }
     }
@@ -158,6 +172,32 @@ final class VPN: ObservableObject {
                 return Connection(kind: .wgQuick, name: name, target: "\(folder)/\(file)",
                                   detail: "wg-quick", state: up ? .on : .off)
             }
+        }
+    }
+
+    /// Running openvpn processes: the Tunnelblick configuration they belong to, or the name of their config file.
+    private nonisolated static func openVPNProcesses() -> [(pid: Int32, name: String, tunnelblick: String?)] {
+        let output = runTool("/bin/ps", ["-axww", "-o", "pid=,args="]).output
+        return output.split(separator: "\n").compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard let space = line.firstIndex(of: " "), let pid = Int32(line[..<space]) else { return nil }
+            let command = line[line.index(after: space)...].trimmingCharacters(in: .whitespaces)
+            let program = command.split(separator: " ").first.map { ($0 as NSString).lastPathComponent } ?? ""
+            guard program == "openvpn" else { return nil }
+            // Tunnelblick runs it from the configuration's copy: .../Tunnelblick/Users/<user>/<name>.tblk or .../Shared/<name>.tblk.
+            if let match = command.range(of: "/Tunnelblick/(Users/[^/]+|Shared)/.+?\\.tblk/", options: .regularExpression) {
+                var path = String(command[match].dropLast(6))
+                path = String(path.dropFirst("/Tunnelblick/".count))
+                let name = path.hasPrefix("Shared/") ? String(path.dropFirst(7))
+                                                     : path.split(separator: "/", maxSplits: 2).dropFirst(2).joined()
+                return (pid, name, name)
+            }
+            var name = "OpenVPN"
+            if let match = command.range(of: "--config +.+?\\.(ovpn|conf)( |$)", options: .regularExpression) {
+                let path = command[match].replacingOccurrences(of: "--config", with: "").trimmingCharacters(in: .whitespaces)
+                name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            }
+            return (pid, name, nil)
         }
     }
 
@@ -289,6 +329,12 @@ final class VPN: ObservableObject {
                                                   "-e", "end run", connection.target], timeout: 60).status == 0
         case .system:
             return runTool("/usr/sbin/scutil", ["--nc", connect ? "start" : "stop", connection.target]).status == 0
+        case .openVPN:
+            // Started outside the app, by hand and as root: it can only be stopped, with an administrator password.
+            guard !connect else { return false }
+            return runTool("/usr/bin/osascript", ["-e", "on run argv",
+                                                  "-e", "do shell script \"kill \" & (item 1 of argv) with administrator privileges",
+                                                  "-e", "end run", connection.target], timeout: 120).status == 0
         case .wgQuick:
             guard let tool = wgTool() else { return false }
             let command = "do shell script \"PATH=\" & quoted form of (item 1 of argv) & \":/usr/bin:/bin:/usr/sbin:/sbin \" & "
