@@ -5,6 +5,8 @@ On screens without a notch, touch the top edge at the centre. Italian or English
 
 ## What is inside
 
+The NotchDeck icon in the menu bar holds Open at login, updates and Quit. While something is in progress (a focus session, a guided break, a VPN connecting, an update, the sleep timer) the time left or what is happening appears next to it.
+
 Move between sections with the icon bar at the bottom of the panel. Each section can be turned on or off in **Settings** (the gear icon).
 
 - **Today**: next meeting (with a Join button), focus timer, CPU and RAM, quick note.

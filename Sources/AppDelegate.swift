@@ -5,17 +5,14 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let model = Model()
     private var controller: PanelController!
-    private var statusItem: NSStatusItem!
+    private var statusItem: StatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
         controller = PanelController(model: model)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled",
-                                           accessibilityDescription: "NotchDeck")
         let menu = NSMenu()
         menu.delegate = self
-        statusItem.menu = menu
+        statusItem = StatusItem(model: model, menu: menu)
     }
 
     /// A menu bar app has no menus of its own, and without these Cmd+V does nothing in text fields.
@@ -37,6 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if let activity = statusItem.activity {
+            let item = menu.addItem(withTitle: activity, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(.separator())
+        }
         add(menu, L("Apri il pannello", "Open panel"), #selector(openPanel))
         let login = add(menu, L("Apri all'avvio", "Open at login"), #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
