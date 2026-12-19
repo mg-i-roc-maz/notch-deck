@@ -87,7 +87,20 @@ final class DiskUsage: ObservableObject {
     @Published var dockerSelected: Set<String> = []
 
     var dockerSize: Int64 { dockerItems.reduce(0) { $0 + $1.size } }
-    var dockerSelectedItems: [DockerItem] { dockerItems.filter { dockerSelected.contains($0.id) } }
+    /// The chosen kinds, in the order they are pruned.
+    var dockerSelectedItems: [DockerItem] {
+        DockerCLI.pruneOrder.compactMap { kind in dockerItems.first { $0.id == kind && dockerSelected.contains(kind) } }
+    }
+    /// Images or volumes are chosen and there are stopped containers: those go first, so Containers stays ticked.
+    var dockerContainersRequired: Bool {
+        !dockerSelected.isDisjoint(with: DockerCLI.needsContainers) && dockerItems.contains { $0.id == "Containers" && $0.reclaimable > 0 }
+    }
+
+    /// Ticks or clears a kind; ticking images or volumes ticks the stopped containers too, which are pruned before them.
+    func setDocker(_ kind: String, _ on: Bool) {
+        if on { dockerSelected.insert(kind) } else { dockerSelected.remove(kind) }
+        if dockerContainersRequired { dockerSelected.insert("Containers") }
+    }
     var dockerReclaimable: Int64 { dockerSelectedItems.reduce(0) { $0 + $1.reclaimable } }
 
     func scanDocker() {
