@@ -96,7 +96,7 @@ final class Terminals: ObservableObject {
         let found = scripts
         Task { @MainActor in
             let answers = await Task.detached {
-                found.map { (bundle: $0.bundle, answer: runTool("/usr/bin/osascript", ["-e", $0.script, tty], timeout: 30, errors: true)) }
+                found.map { (bundle: $0.bundle, script: $0.script, answer: runTool("/usr/bin/osascript", ["-e", $0.script, tty], timeout: 30, errors: true)) }
             }.value
             needsPermission = answers.contains { $0.answer.output.contains("-1743") }
             // The app that holds the tab, or else any terminal that is open.
@@ -118,12 +118,17 @@ final class Terminals: ObservableObject {
             }
             // Hand the front over, as the active app, then ask the terminal to come forward; Launch Services as a last resort.
             NSApp.yieldActivation(toApplicationWithBundleIdentifier: target)
-            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
-                app.activate()
-            }
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
+            let activated = NSRunningApplication.runningApplications(withBundleIdentifier: target).first?.activate() ?? false
+            if !activated, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
             }
+            // A background app's window order does not count when it comes forward: it shows the window it had in front,
+            // whichever tab was asked for. Once the terminal is the active app, the same script raises the chosen window,
+            // and macOS goes to its desktop.
+            guard let hit else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            let script = hit.script
+            _ = await Task.detached { runTool("/usr/bin/osascript", ["-e", script, tty], timeout: 30) }.value
         }
     }
 
