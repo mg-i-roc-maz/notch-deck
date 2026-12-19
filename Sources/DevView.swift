@@ -44,7 +44,11 @@ struct DevView: View {
                     }
                 }
                 .frame(maxHeight: 84)
-                Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
+                HStack(spacing: 6) {
+                    Chip(title: L("Vai al Terminale", "Go to Terminal"), color: color.opacity(0.35)) { terminals.openApp() }
+                        .help(L("Porta in primo piano l'app del terminale", "Bring the terminal app to the front"))
+                    Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
+                }
                 HStack {
                     SectionLabel("HOSTSSWAP")
                     Spacer()
@@ -146,7 +150,9 @@ struct DevView: View {
         } else {
             BannerSlot(key: "idle") {
                 BannerCard(icon: "chevron.left.forwardslash.chevron.right", color: color, title: L("Nessuna VPN connessa", "No VPN connected"),
-                           detail: L("Nessun comando in esecuzione", "No command running")) { EmptyView() }
+                           detail: L("Nessun comando in esecuzione", "No command running")) {
+                    Chip(title: L("Vai al Terminale", "Go to Terminal")) { terminals.openApp() }
+                }
             }
         }
     }
