@@ -44,26 +44,29 @@ final class Terminals: ObservableObject {
     /// Brings the window or tab that owns this tty to the front (Terminal or iTerm2).
     func focus(_ session: Session) {
         let tty = "/dev/" + session.id
-        var scripts: [String] = []
+        // Each script only picks the window and the tab, and says whether it found them.
+        var scripts: [(bundle: String, script: String)] = []
         if isRunning("com.apple.Terminal") {
-            scripts.append("""
+            scripts.append(("com.apple.Terminal", """
             on run argv
                 tell application "Terminal"
                     repeat with w in windows
                         repeat with t in tabs of w
                             if (tty of t) is (item 1 of argv) then
+                                set miniaturized of w to false
                                 set selected of t to true
                                 set index of w to 1
-                                activate
+                                return "found"
                             end if
                         end repeat
                     end repeat
                 end tell
+                return ""
             end run
-            """)
+            """))
         }
         if isRunning("com.googlecode.iterm2") {
-            scripts.append("""
+            scripts.append(("com.googlecode.iterm2", """
             on run argv
                 tell application "iTerm2"
                     repeat with w in windows
@@ -73,25 +76,29 @@ final class Terminals: ObservableObject {
                                     select w
                                     select t
                                     select s
-                                    activate
+                                    return "found"
                                 end if
                             end repeat
                         end repeat
                     end repeat
                 end tell
+                return ""
             end run
-            """)
+            """))
         }
         let found = scripts
-        let apps = ["com.apple.Terminal", "com.googlecode.iterm2"].filter(isRunning)
         Task { @MainActor in
-            let worked = await Task.detached {
-                found.map { runTool("/usr/bin/osascript", ["-e", $0, tty], timeout: 60).status == 0 }.contains(true)
+            let answers = await Task.detached {
+                found.map { (bundle: $0.bundle, answer: runTool("/usr/bin/osascript", ["-e", $0.script, tty], timeout: 30, errors: true)) }
             }.value
-            needsPermission = !found.isEmpty && !worked
-            // Without the permission the right tab cannot be chosen: bring the terminal app forward all the same.
-            if !worked {
-                for bundle in apps { NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate() }
+            needsPermission = answers.contains { $0.answer.output.contains("-1743") }
+            // The app that holds the tab, or else any terminal that is open.
+            let target = answers.first { $0.answer.status == 0 && $0.answer.output.contains("found") }?.bundle
+                ?? found.first?.bundle
+            // An app asked to activate by a script is often ignored since macOS 14, as NotchDeck is not the active app:
+            // opening it through Launch Services always brings it to the front.
+            if let target, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
             }
         }
     }

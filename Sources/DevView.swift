@@ -120,7 +120,7 @@ struct DevView: View {
             }
         } else if terminals.needsPermission {
             BannerCard(icon: "hand.raised", color: .orange, title: L("Terminale: manca il permesso di Automazione", "Terminal: Automation permission missing"),
-                       detail: L("Serve al ▶ per aprire la scheda giusta", "The ▶ needs it to open the right tab")) {
+                       detail: L("Serve al ▶ per scegliere la scheda giusta", "The ▶ needs it to pick the right tab")) {
                 Chip(title: L("Consenti", "Allow")) { terminals.openAutomationSettings() }
             }
             .frame(height: 52)
