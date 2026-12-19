@@ -158,7 +158,12 @@ final class VPN: ObservableObject {
         let automatic = connect && connection.kind == .tunnelblick && Login.configured.contains(connection.target)
         Task { @MainActor in
             var done = false
-            if automatic {
+            if automatic && !Login.passwordSet {
+                // The Mac password was removed after setup: the stored login is no longer protected, so it is not used.
+                done = await Task.detached { VPN.run(connection, connect: true) }.value
+                problem = L("\(connection.name): accesso automatico sospeso, il Mac non ha una password",
+                            "\(connection.name): automatic login paused, this Mac has no password")
+            } else if automatic {
                 if await Login.confirm(L("connettere \(connection.name)", "connect \(connection.name)")) {
                     if let login = Login.load(connection.target) {
                         done = await Task.detached { await VPN.logIn(connection.target, login) }.value

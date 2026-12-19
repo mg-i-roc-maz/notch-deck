@@ -105,7 +105,9 @@ struct DevView: View {
             BannerSlot(key: "login" + name) {
                 BannerCard(icon: "key.fill", color: color,
                            title: L("Accesso automatico: \(name)", "Automatic login: \(name)"),
-                           detail: Login.configured.contains(name)
+                           detail: !Login.passwordSet
+                               ? L("Imposta una password del Mac per salvare", "Set a Mac password to save")
+                               : Login.configured.contains(name)
                                ? L("Già configurato: salvando sostituisci i valori", "Already set up: saving replaces the values")
                                : L("Un clic, Touch ID, e la VPN si connette da sola", "One click, Touch ID, and the VPN connects on its own")) {
                     RoundButton(symbol: "xmark", help: L("Chiudi", "Close")) { vpn.editingLogin = nil }

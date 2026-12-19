@@ -34,8 +34,14 @@ struct Login: Codable {
         return try? JSONDecoder().decode(Login.self, from: data)
     }
 
+    /// True only when the Mac has a login password: without one, anyone at the Mac could read the Keychain item.
+    static var passwordSet: Bool {
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+    }
+
     func save(_ name: String) -> Bool {
-        guard let data = try? JSONEncoder().encode(self) else { return false }
+        guard Login.passwordSet, let data = try? JSONEncoder().encode(self) else { return false }
         // Update in place, so a failed write never loses the login already stored.
         var status = SecItemUpdate(Login.query(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
@@ -86,7 +92,9 @@ struct LoginPane: View {
     }
 
     private var totp: TOTP? { TOTP(key) }
-    private var ready: Bool { !username.isEmpty && !fixed.isEmpty && totp != nil }
+    private var ready: Bool { secure && !username.isEmpty && !fixed.isEmpty && totp != nil }
+    /// Read when the form opens: without a Mac password nothing is saved.
+    private let secure = Login.passwordSet
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -105,9 +113,16 @@ struct LoginPane: View {
                 }
                 .padding(.horizontal, 10).frame(height: 30)
                 .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
-                Muted(L("Restano nel Portachiavi di questo Mac. Si conferma con Touch ID a ogni connessione.",
-                        "Kept in this Mac's Keychain. Touch ID confirms each connection."))
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if secure {
+                    Muted(L("Restano nel Portachiavi di questo Mac. Si conferma con Touch ID a ogni connessione.",
+                            "Kept in this Mac's Keychain. Touch ID confirms each connection."))
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(L("Questo Mac non ha una password: senza, i dati non sono al sicuro e non vengono salvati.",
+                           "This Mac has no password: without one the values are not safe, so they are not saved."))
+                        .font(.system(size: 12)).foregroundStyle(.orange)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             VStack(alignment: .leading, spacing: 6) {
