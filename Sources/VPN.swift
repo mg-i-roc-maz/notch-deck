@@ -74,6 +74,12 @@ final class VPN: ObservableObject {
             }
             publish(blick.connections + others.0 + others.1 + loose)
             needsPermission = blick.denied
+            // Says why Tunnelblick could not be read, until it answers again.
+            if let failure = blick.failure, !failure.isEmpty, pending.isEmpty {
+                problem = "Tunnelblick: " + failure
+            } else if blick.failure == nil, problem?.hasPrefix("Tunnelblick: ") == true {
+                problem = nil
+            }
             wireGuardEmpty = wireGuardInstalled && !others.0.contains { $0.detail == "WireGuard" }
             summary = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count) · OpenVPN \(loose.count)"
             loading = false
@@ -100,25 +106,35 @@ final class VPN: ObservableObject {
     }
 
     /// Asks Tunnelblick; if it is closed or does not let us, the names come from disk.
-    private nonisolated static func tunnelblick(running: Bool) -> (connections: [Connection], denied: Bool, fromDisk: Bool) {
+    private nonisolated static func tunnelblick(running: Bool) -> (connections: [Connection], denied: Bool, fromDisk: Bool, failure: String?) {
         var states: [(String, VPNState)] = []
         var denied = false
+        var failure: String?
         if running {
+            // Two questions in all, like `get {name, state} of configurations`; the text is put together outside
+            // the tell block, so nothing in it can be read as one of Tunnelblick's own words.
             let script = """
             tell application "Tunnelblick"
-                set out to ""
-                repeat with c in configurations
-                    set out to out & (name of c) & tab & (state of c) & linefeed
-                end repeat
-                return out
+                set names to name of configurations
+                set states to state of configurations
             end tell
+            set out to ""
+            repeat with i from 1 to count of names
+                set out to out & (item i of names) & tab & (item i of states) & linefeed
+            end repeat
+            return out
             """
-            let answer = runTool("/usr/bin/osascript", ["-e", script])
-            denied = answer.status != 0
-            states = answer.output.split(separator: "\n").compactMap { line in
-                let parts = line.split(separator: "\t").map(String.init)
-                guard parts.count == 2 else { return nil }
-                return (parts[0], parts[1] == "CONNECTED" ? .on : parts[1] == "EXITING" ? .off : .changing)
+            let answer = runTool("/usr/bin/osascript", ["-e", script], errors: true)
+            if answer.status == 0 {
+                states = answer.output.split(separator: "\n").compactMap { line in
+                    let parts = line.split(separator: "\t").map(String.init)
+                    guard parts.count == 2 else { return nil }
+                    return (parts[0], parts[1] == "CONNECTED" ? .on : parts[1] == "EXITING" ? .off : .changing)
+                }
+            } else {
+                // -1743: macOS refused the Automation permission. Anything else (a timeout, a script error) is not about it.
+                denied = answer.output.contains("-1743") || answer.output.localizedCaseInsensitiveContains("not authori")
+                failure = denied ? nil : answer.output.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
         // Tunnelblick was running but gave no answer: the states read below are a guess.
@@ -136,7 +152,7 @@ final class VPN: ObservableObject {
             }
         }
         let found = states.map { Connection(kind: .tunnelblick, name: $0.0, target: $0.0, detail: "Tunnelblick", state: $0.1) }
-        return (found, denied, fromDisk)
+        return (found, denied, fromDisk, failure)
     }
 
     private nonisolated static func system() -> [Connection] {
