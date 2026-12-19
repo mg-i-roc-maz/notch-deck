@@ -98,8 +98,46 @@ final class Settings: ObservableObject {
     @Published var breakGoal: Int = stored("breakGoal", 6) { didSet { store("breakGoal", breakGoal) } }
     @Published var waterGoal: Int = stored("waterGoal", 8) { didSet { store("waterGoal", waterGoal) } }
     @Published var mindfulGoal: Int = stored("mindfulGoal", 5) { didSet { store("mindfulGoal", mindfulGoal) } }
-    /// Minutes between 20-20-20 eye breaks; 0 turns them off.
-    @Published var eyeMinutes: Int = stored("eyeMinutes", 20) { didSet { store("eyeMinutes", eyeMinutes) } }
+    /// The Health program: minutes between reminders of each kind, 0 for off.
+    @Published private(set) var nudgeMinutes: [String: Int] = Settings.storedNudges() { didSet { store("nudgeMinutes", nudgeMinutes) } }
+    /// The ready-made rhythm the intervals come from, or "custom".
+    @Published private(set) var nudgePreset: String = stored("nudgePreset", HealthPreset.balanced.rawValue) { didSet { store("nudgePreset", nudgePreset) } }
+    @Published var nudgeDelivery = NudgeDelivery(rawValue: stored("nudgeDelivery", NudgeDelivery.notch.rawValue)) ?? .notch {
+        didSet { store("nudgeDelivery", nudgeDelivery.rawValue) }
+    }
+    /// A dot next to the notch while a reminder waits in the panel.
+    @Published var nudgeDot: Bool = stored("nudgeDot", true) { didSet { store("nudgeDot", nudgeDot) } }
+    /// The menu bar icon breathes while a reminder waits.
+    @Published var nudgeMenuBar: Bool = stored("nudgeMenuBar", true) { didSet { store("nudgeMenuBar", nudgeMenuBar) } }
+    @Published var nudgeSound: Bool = stored("nudgeSound", false) { didSet { store("nudgeSound", nudgeSound) } }
+    @Published var nudgeQuietInMeetings: Bool = stored("nudgeQuietInMeetings", true) { didSet { store("nudgeQuietInMeetings", nudgeQuietInMeetings) } }
+
+    func minutes(for nudge: Nudge) -> Int { nudgeMinutes[nudge.rawValue] ?? HealthPreset.balanced.minutes[nudge] ?? 0 }
+
+    func setMinutes(_ minutes: Int, for nudge: Nudge) {
+        nudgeMinutes[nudge.rawValue] = minutes
+        nudgePreset = HealthPreset.allCases.first { Settings.keyed($0.minutes) == nudgeMinutes }?.rawValue ?? "custom"
+    }
+
+    func apply(_ preset: HealthPreset) {
+        nudgeMinutes = Settings.keyed(preset.minutes)
+        nudgePreset = preset.rawValue
+    }
+
+    private static func keyed(_ minutes: [Nudge: Int]) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: minutes.map { ($0.key.rawValue, $0.value) })
+    }
+
+    private static func storedNudges() -> [String: Int] {
+        if let saved = UserDefaults.standard.dictionary(forKey: "nudgeMinutes") as? [String: Int] { return saved }
+        var minutes = keyed(HealthPreset.balanced.minutes)
+        // The 20-20-20 interval chosen before the program existed.
+        if let eyes = UserDefaults.standard.object(forKey: "eyeMinutes") as? Int {
+            minutes[Nudge.eyes.rawValue] = eyes
+            if eyes != 20 { store("nudgePreset", "custom") }
+        }
+        return minutes
+    }
     @Published var city: String = stored("city", "") { didSet { store("city", city) } }
     @Published var hideWidgetHeaders: Bool = stored("hideWidgetHeaders", false) { didSet { store("hideWidgetHeaders", hideWidgetHeaders) } }
     @Published var workStart: Int = stored("workStart", 9) { didSet { store("workStart", workStart) } }
@@ -120,6 +158,7 @@ struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var agenda: Agenda
+    @ObservedObject var health: Health
 
     var body: some View {
         ScrollView {
@@ -194,19 +233,7 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                Card(title: L("Salute", "Health"), icon: "heart") {
-                    Stepper(L("Pause al giorno: \(settings.breakGoal)", "Breaks a day: \(settings.breakGoal)"),
-                            value: $settings.breakGoal, in: 1...20)
-                    Stepper(L("Bicchieri d'acqua: \(settings.waterGoal)", "Glasses of water: \(settings.waterGoal)"),
-                            value: $settings.waterGoal, in: 1...16)
-                    Stepper(L("Minuti di calma: \(settings.mindfulGoal)", "Mindful minutes: \(settings.mindfulGoal)"),
-                            value: $settings.mindfulGoal, in: 1...30)
-                    Picker(L("Pausa occhi 20-20-20", "20-20-20 eye break"), selection: $settings.eyeMinutes) {
-                        Text(L("Spenta", "Off")).tag(0)
-                        ForEach([20, 30, 45, 60], id: \.self) { Text(L("Ogni \($0) min", "Every \($0) min")).tag($0) }
-                    }
-                }
-                .font(.system(size: 12))
+                HealthSettings(settings: settings, health: health)
                 CalendarsCard(agenda: agenda)
             }
         }

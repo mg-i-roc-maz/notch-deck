@@ -22,6 +22,9 @@ final class StatusItem {
     private var currentID: String?
     private var shownText: String?
     private var shownWidth: CGFloat = -1
+    /// The reminder the icon breathes for, if any.
+    private var attention: Nudge?
+    private let badge = CALayer()
 
     /// Seconds each line stays on screen before the next one, when there is more than one.
     private static let turnSeconds = 3
@@ -39,6 +42,7 @@ final class StatusItem {
             button.setAccessibilityLabel("NotchDeck")
             icon.image = Self.appIcon()
             icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.wantsLayer = true
             label.font = Self.font
             label.textColor = .labelColor
             label.lineBreakMode = .byClipping
@@ -85,6 +89,8 @@ final class StatusItem {
         var lines: [Line] = []
         if let activity = model.health.activity {
             lines.append(Line(id: "health", text: "\(activity.kind.title) \(Self.clock(activity.end.timeIntervalSince(now)))"))
+        } else if model.settings.nudgeMenuBar, let nudge = model.health.signal {
+            lines.append(Line(id: "nudge", text: nudge.name))
         }
         if model.updater.status == .installing { lines.append(Line(id: "update", text: L("Aggiornamento…", "Updating…"))) }
         for vpn in model.vpn.connections where vpn.state == .changing {
@@ -113,6 +119,7 @@ final class StatusItem {
         if lines.count > 1, ticks % Self.turnSeconds == 0, lines.contains(where: { $0.id == currentID }) {
             index = (index + 1) % lines.count
         }
+        breathe(for: model.settings.nudgeMenuBar ? model.health.signal : nil, dimmed: model.health.focus == .on)
         let line = lines.isEmpty ? nil : lines[index]
         let slides = line != nil && currentID != nil && line?.id != currentID
         currentID = line?.id
@@ -145,6 +152,40 @@ final class StatusItem {
         label.isHidden = text == nil
         button.toolTip = text.map { "NotchDeck: \($0)" } ?? "NotchDeck"
         button.setAccessibilityValue(text)
+    }
+
+    /// A waiting reminder: the icon breathes slowly, with a dot in the reminder's colour. Do Not Disturb dims it and keeps it still.
+    private func breathe(for nudge: Nudge?, dimmed: Bool) {
+        let alpha: CGFloat = dimmed ? 0.5 : 1
+        if icon.alphaValue != alpha { icon.alphaValue = alpha }
+        guard nudge != attention, let layer = icon.layer else { return }
+        attention = nudge
+        layer.removeAnimation(forKey: "breathe")
+        badge.removeAllAnimations()
+        badge.removeFromSuperlayer()
+        guard let nudge else { return }
+        let size: CGFloat = 6
+        badge.frame = CGRect(x: Self.iconSize - size, y: Self.iconSize - size, width: size, height: size)
+        badge.cornerRadius = size / 2
+        badge.backgroundColor = nudge.nsColor.cgColor
+        layer.addSublayer(badge)
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0.45
+        fade.duration = 1.2
+        fade.autoreverses = true
+        fade.repeatCount = .infinity
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(fade, forKey: "breathe")
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.8
+        grow.toValue = 1.3
+        grow.duration = 1.2
+        grow.autoreverses = true
+        grow.repeatCount = .infinity
+        grow.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        badge.add(grow, forKey: "grow")
     }
 
     private static func width(of text: String) -> CGFloat {

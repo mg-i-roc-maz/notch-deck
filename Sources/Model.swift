@@ -54,6 +54,8 @@ final class Model: ObservableObject {
 
     /// Data is refreshed only while the panel is on screen.
     func opened() {
+        // A new reminder waiting: the notch opens on it, once.
+        if settings.isOn(.health), health.takeUnseen() { module = .health }
         settings.syncGlass()
         updater.dismissMessage()
         refresh()

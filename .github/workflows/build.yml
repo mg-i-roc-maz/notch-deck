@@ -1,0 +1,14 @@
+name: Build
+
+# Compiles every pull request on an Apple Silicon Mac, before it reaches main and the release.
+on:
+  pull_request:
+    paths: ['Sources/**', 'Resources/**', 'build.sh', '.github/workflows/build.yml']
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash build.sh

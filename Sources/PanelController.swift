@@ -30,6 +30,7 @@ final class PanelController {
     /// Transparent border around the content, for the bounce overshoot and the bar's shadow.
     static let margin: CGFloat = 32
     private var closing: Task<Void, Never>?
+    private let dot = NudgeDot()
 
     init(model: Model) {
         self.model = model
@@ -103,6 +104,7 @@ final class PanelController {
     }
 
     private func track() {
+        updateDot()
         let mouse = NSEvent.mouseLocation
         // While the close animation runs the window is still visible: the notch can reopen it.
         if !panel.isVisible || !model.shown {
@@ -133,6 +135,19 @@ final class PanelController {
         } else {
             outsideSince = Date()
         }
+    }
+
+    /// The dot sits next to the notch, or next to the opening strip on screens without one, while the panel is closed.
+    private func updateDot() {
+        let target = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+        dot.update(model.shown ? nil : model.health.dotNudge, at: target.map(dotCenter))
+    }
+
+    private func dotCenter(_ screen: NSScreen) -> NSPoint {
+        let zone = hotZone(screen)
+        if screen.safeAreaInsets.top > 0 { return NSPoint(x: zone.maxX + 10, y: zone.midY) }
+        let bar = max(screen.frame.maxY - screen.visibleFrame.maxY, 24)
+        return NSPoint(x: zone.maxX + 10, y: screen.frame.maxY - bar / 2)
     }
 
     func openFromMenu() {

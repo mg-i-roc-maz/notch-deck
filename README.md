@@ -15,7 +15,7 @@ Move between sections with the icon bar at the bottom of the panel. Each section
 - **Notes**: several notes, saved as you type. A window gives more room.
 - **Language**: quick translator and live English proofreader. Translation starts when you pause typing; the language is detected (Italian goes to English, anything else to Italian) or you pick the target. The proofreader is one text field: when you pause, the finished sentences are corrected in place, each corrected word is underlined in green and a small tip says what was wrong; ⌘Z undoes. Pick the engine at the top: **Native** uses Apple's translation (macOS 15+) and the macOS spelling and grammar checker, on this Mac; **AI** uses Claude Code if it is installed, otherwise Codex, with the sign-in you already have, and sends only new or changed sentences to that service.
 - **Day progress**: today's events and reminders on one timeline, with an optional bedtime.
-- **Health**: rings for breaks, water and mindful minutes; guided move, breathing and stretch breaks; 20-20-20 eye breaks that wait while a calendar meeting is in progress. Five minutes away from the keyboard count as a break.
+- **Health**: a program that tells you when to drink, stretch your legs, step away from the screen, rest your eyes (20-20-20), check your posture and breathe. Pick a rhythm (Balanced, Deep focus, Active, Light) or set each interval in Settings. Reminders come in one of two ways: a macOS notification with Done and Later, or only in the notch, where the reminder waits at the top of Health and a small dot next to the notch says one is there. The menu bar icon breathes while a reminder waits. Reminders come only during the workday, while you are at the Mac and outside calendar meetings; with Do Not Disturb or another Focus on, NotchDeck shows nothing and keeps one waiting reminder of each kind for when you are back. Recognising Do Not Disturb needs Full Disk Access (macOS gives apps no other way to read it). Also rings for breaks, water and mindful minutes and guided move, breathing and stretch breaks. Five minutes away from the keyboard count as a break.
 - **Screen time**: time in the foreground app by category, top apps and app switches. Idle time is not counted.
 - **System**: CPU, memory and storage.
 - **Develop**: foreground command of each terminal, switches for your [HostsSwap](https://github.com/mg-i-roc-maz/hosts-swap) profiles, Claude and Codex usage limits, connect and disconnect for Tunnelblick, system VPNs (WireGuard app, IKEv2, L2TP) and wg-quick. Click a terminal to bring it to the front.
@@ -32,7 +32,7 @@ Switching a hosts profile or a wg-quick tunnel asks for an administrator passwor
 Apple Silicon, macOS 14+. Download `NotchDeck-arm64.zip` from the latest release, unzip it and move the app to Applications.
 The app is not notarized: the first time, open it from System Settings > Privacy & Security > Open Anyway.
 
-macOS will ask for access to Calendar, Reminders, Location, to the Claude Code item in the Keychain and to control Tunnelblick, Terminal and Notes. The app is not signed with a stable identity, so after an update macOS may ask again for the Keychain items of automatic VPN login.
+macOS will ask for access to Calendar, Reminders, Location, Notifications (if Health reminders come as notifications), to the Claude Code item in the Keychain and to control Tunnelblick, Terminal and Notes. The app is not signed with a stable identity, so after an update macOS may ask again for the Keychain items of automatic VPN login.
 
 ## Build
 
