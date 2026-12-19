@@ -125,11 +125,13 @@ struct PanelView: View {
     }
 }
 
-/// Navigation between the enabled modules: a glass bar with a selection drop that slides and stretches like liquid.
+/// Navigation between the enabled modules: a glass bar with a selection drop that slides and stretches like liquid,
+/// tinted with the colour of the open module. Hovering a tab shows its name; a tab can carry a signal of what waits inside.
 struct IconBar: View {
     @ObservedObject var model: Model
     @Namespace private var glass
     @State private var stretch = false
+    @State private var hovered: Module?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -137,23 +139,47 @@ struct IconBar: View {
             Spacer(minLength: 0)
             ForEach(model.settings.enabled) { module in
                 let selected = model.current == module
+                let hovering = hovered == module && !selected
                 Button { pick(module) } label: {
                     Image(systemName: module.icon).font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.6))
-                        .scaleEffect(selected && !reduceMotion ? 1.12 : 1)
+                        .foregroundStyle(selected ? module.color : Color.white.opacity(hovering ? 1 : 0.6))
+                        .scaleEffect(reduceMotion ? 1 : selected ? 1.12 : hovering ? 1.06 : 1)
+                        .offset(y: hovering && !reduceMotion ? -2 : 0)
                         // Fixed slots: with few modules the icons stay together in the middle instead of stretching.
                         .frame(width: 56, height: 34)
                         .background {
                             if selected {
-                                GlassShape(strong: true)
+                                GlassShape(strong: true, tint: module.color)
                                     .scaleEffect(x: stretch ? 1.3 : 1, y: stretch ? 0.82 : 1)
                                     .matchedGeometryEffect(id: "selection", in: glass)
+                            } else if hovering {
+                                Capsule().fill(Color.white.opacity(0.1))
                             }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if !selected { TabSignal(module: module, model: model).offset(x: -12, y: 4) }
                         }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(module.title)
+                .overlay(alignment: .top) {
+                    if hovering {
+                        Text(module.title)
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(module.color)
+                            .fixedSize()
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color(white: 0.12).opacity(0.95), in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.18)))
+                            .offset(y: -34)
+                            .transition(.opacity.combined(with: .offset(y: 4)))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onHover { inside in
+                    withAnimation(.spring(duration: 0.25)) {
+                        if inside { hovered = module } else if hovered == module { hovered = nil }
+                    }
+                }
                 .accessibilityLabel(module.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
@@ -179,16 +205,124 @@ struct IconBar: View {
     }
 }
 
+/// What a tab shows of the module behind it, without opening it.
+private struct TabSignal: View {
+    let module: Module
+    @ObservedObject var model: Model
+
+    var body: some View {
+        switch module {
+        case .calendar: MeetingSignal(agenda: model.agenda)
+        case .todo: OverdueSignal(agenda: model.agenda)
+        case .health: HealthSignal(health: model.health)
+        case .shelf: ShelfSignal(shelf: model.shelf)
+        case .dev: VPNSignal(vpn: model.vpn)
+        case .language: LanguageSignal(tools: model.languageTools)
+        default: EmptyView()
+        }
+    }
+}
+
+/// A small number in the module's colour.
+private struct CountBadge: View {
+    let count: Int
+    let color: Color
+
+    var body: some View {
+        Text(count > 9 ? "9+" : "\(count)")
+            .font(.system(size: 9, weight: .heavy)).foregroundStyle(.black)
+            .padding(.horizontal, 3)
+            .frame(minWidth: 14, minHeight: 14)
+            .background(color, in: Capsule())
+            .offset(x: 3, y: -3)
+            .transition(.scale.combined(with: .opacity))
+    }
+}
+
+private struct SignalDot: View {
+    let color: Color
+    var body: some View {
+        Circle().fill(color).frame(width: 7, height: 7)
+            .overlay(Circle().strokeBorder(Color.black.opacity(0.4), lineWidth: 1))
+            .transition(.scale.combined(with: .opacity))
+    }
+}
+
+/// Red dot when a meeting starts within five minutes or is on.
+private struct MeetingSignal: View {
+    @ObservedObject var agenda: Agenda
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(context.date) < 300 {
+                SignalDot(color: Module.calendar.color)
+            }
+        }
+    }
+}
+
+private struct OverdueSignal: View {
+    @ObservedObject var agenda: Agenda
+    var body: some View {
+        let count = agenda.reminders.filter(\.overdue).count
+        if count > 0 { CountBadge(count: count, color: Module.todo.color) }
+    }
+}
+
+/// A reminder waiting; quiet with Do Not Disturb, like the dot next to the notch.
+private struct HealthSignal: View {
+    @ObservedObject var health: Health
+    var body: some View {
+        if health.signal != nil { NowDot(color: Module.health.color, size: 7) }
+    }
+}
+
+private struct ShelfSignal: View {
+    @ObservedObject var shelf: Shelf
+    var body: some View {
+        if !shelf.files.isEmpty { CountBadge(count: shelf.files.count, color: Module.shelf.color) }
+    }
+}
+
+/// A turning ring while a VPN connects or disconnects.
+private struct VPNSignal: View {
+    @ObservedObject var vpn: VPN
+    @State private var turn = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if vpn.connections.contains(where: { $0.state == .changing }) {
+            Circle().trim(from: 0, to: 0.7)
+                .stroke(Module.dev.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .frame(width: 9, height: 9)
+                .rotationEffect(.degrees(turn ? 360 : 0))
+                .onAppear {
+                    guard !reduceMotion else { return }
+                    withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turn = true }
+                }
+        }
+    }
+}
+
+private struct LanguageSignal: View {
+    @ObservedObject var tools: LanguageTools
+    var body: some View {
+        if tools.busy { NowDot(color: Module.language.color, size: 6) }
+    }
+}
+
 /// Glass: Apple's Liquid Glass on macOS 26 and later, its amount set by the system or Settings; a frosted material before, darkened as Settings asks.
 struct GlassShape<S: InsettableShape>: View {
     var shape: S
     var strong = false
     var transparency = 0.45
+    /// The colour of the open module, on the selection drop.
+    var tint: Color?
 
     var body: some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            Color.clear.glassEffect(strong ? .regular.tint(.white.opacity(0.22)).interactive() : .regular, in: shape)
+            Color.clear.glassEffect(strong ? .regular.tint((tint ?? .white).opacity(tint == nil ? 0.22 : 0.4)).interactive() : .regular, in: shape)
         } else {
             fallback
         }
@@ -203,6 +337,7 @@ struct GlassShape<S: InsettableShape>: View {
         return ZStack {
             shape.fill(strong ? .thinMaterial : .ultraThinMaterial)
             shape.fill(tint)
+            if let colour = self.tint { shape.fill(colour.opacity(0.3)) }
             // Light catching the top edge, fading towards the bottom.
             shape.fill(LinearGradient(colors: [.white.opacity(strong ? 0.28 : 0.12), .clear], startPoint: .top, endPoint: .center))
             shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.08), .white.opacity(0.35)],
@@ -214,38 +349,9 @@ struct GlassShape<S: InsettableShape>: View {
 }
 
 extension GlassShape where S == Capsule {
-    init(strong: Bool, transparency: Double = 0.45) { self.init(shape: Capsule(), strong: strong, transparency: transparency) }
-}
-
-struct SystemView: View {
-    @ObservedObject var system: SystemStats
-    let disk: DiskUsage
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ModuleHeader(title: Module.system.title, detail: L("dal vivo", "live")) { EmptyView() }
-            HStack(alignment: .top, spacing: 10) {
-                Card(title: "CPU", icon: "cpu") {
-                    Text("\(Int(system.cpu))%").font(.system(size: 22, weight: .bold)).monospacedDigit()
-                    Bar(label: L("Carico", "Load"), detail: String(format: "%.2f", system.load), percent: system.cpu, color: .green)
-                }
-                Card(title: L("Memoria", "Memory"), icon: "memorychip") {
-                    Text("\(Int(system.ram))%").font(.system(size: 22, weight: .bold)).monospacedDigit()
-                    Bar(label: L("In uso", "Used"), detail: "\(gb(system.ramUsed)) / \(gb(system.ramTotal))",
-                        percent: system.ram, color: .blue)
-                }
-                Card(title: L("Archiviazione", "Storage"), icon: "internaldrive") {
-                    Text("\(Int(system.disk))%").font(.system(size: 22, weight: .bold)).monospacedDigit()
-                    Bar(label: L("In uso", "Used"), detail: "\(gb(system.diskTotal - system.diskFree)) / \(gb(system.diskTotal))",
-                        percent: system.disk, color: system.disk > 90 ? .red : .purple)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            DiskUsageView(disk: disk)
-        }
+    init(strong: Bool, transparency: Double = 0.45, tint: Color? = nil) {
+        self.init(shape: Capsule(), strong: strong, transparency: transparency, tint: tint)
     }
-
-    private func gb(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_000_000_000) }
 }
 
 struct UpdateRow: View {
@@ -270,96 +376,5 @@ struct UpdateRow: View {
                 .help(L("Controlla aggiornamenti", "Check for updates"))
         }
         .padding(.horizontal, 4)
-    }
-}
-
-struct DevView: View {
-    @ObservedObject var terminals: Terminals
-    @ObservedObject var hosts: Hosts
-    @ObservedObject var vpn: VPN
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Card(title: L("Terminali", "Terminals"), icon: "terminal") {
-                if terminals.sessions.isEmpty { Muted(L("Nessun terminale aperto", "No open terminal")) }
-                ForEach(terminals.sessions.prefix(5)) { session in
-                    Button { terminals.focus(session) } label: {
-                        HStack(spacing: 10) {
-                            Circle().fill(session.busy ? Color.green : Color.gray).frame(width: 8, height: 8)
-                            Text(session.command).font(.system(size: 12, design: .monospaced))
-                                .lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Muted(session.busy ? L("in esecuzione", "running") : L("pronto", "idle"))
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L("Porta in primo piano", "Bring to front"))
-                }
-                Chip(title: L("Nuovo terminale", "New terminal")) { terminals.openNew() }
-            }
-            HStack(alignment: .top, spacing: 10) {
-                Card(title: "HostsSwap", icon: "server.rack") {
-                    if hosts.profiles.isEmpty { Muted(L("Nessun profilo", "No profile")) }
-                    ForEach(hosts.profiles.prefix(8)) { profile in
-                        HStack {
-                            Text(profile.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Spacer()
-                            Toggle("", isOn: Binding(get: { profile.active }, set: { _ in hosts.toggle(profile) }))
-                                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                        }
-                    }
-                    if let problem = hosts.problem { Muted(problem) }
-                    Chip(title: L("Apri HostsSwap", "Open HostsSwap")) { hosts.openApp() }
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Card(title: "VPN", icon: "lock.shield") {
-                if vpn.connections.isEmpty { Muted(L("Nessuna VPN trovata", "No VPN found")) }
-                ForEach(vpn.connections.prefix(8)) { connection in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(connection.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Muted("\(connection.detail) · \(status(connection.state))")
-                        }
-                        Spacer()
-                        if connection.kind == .tunnelblick {
-                            Button { LoginWindow.show(connection.target) } label: {
-                                Image(systemName: Login.configured.contains(connection.target) ? "key.fill" : "key")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help(L("Accesso automatico", "Automatic login"))
-                        }
-                        Chip(title: connection.state == .off ? L("Connetti", "Connect") : L("Disconnetti", "Disconnect"),
-                             color: connection.state == .off ? .blue : chipColor) { vpn.toggle(connection) }
-                    }
-                }
-                if let problem = vpn.problem { Muted(problem) }
-                if vpn.needsPermission {
-                    HStack {
-                        Muted(L("Tunnelblick: manca il permesso di Automazione", "Tunnelblick: Automation permission missing"))
-                        Spacer()
-                        Chip(title: L("Consenti", "Allow")) { vpn.openAutomationSettings() }
-                    }
-                }
-                if vpn.wireGuardEmpty {
-                    HStack {
-                        Muted(L("WireGuard: macOS non elenca nessun tunnel", "WireGuard: macOS lists no tunnel"))
-                        Spacer()
-                        Chip(title: L("Apri WireGuard", "Open WireGuard")) { vpn.openWireGuard() }
-                    }
-                }
-                Muted(vpn.summary).opacity(0.6)
-            }
-        }
-    }
-
-    private func status(_ state: VPNState) -> String {
-        switch state {
-        case .on: return L("connessa", "connected")
-        case .off: return L("disconnessa", "disconnected")
-        case .changing: return L("in corso…", "working…")
-        }
     }
 }

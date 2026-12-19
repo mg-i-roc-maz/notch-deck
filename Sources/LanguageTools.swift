@@ -763,6 +763,9 @@ struct CorrectionEditor: NSViewRepresentable {
 
 struct LanguageView: View {
     @ObservedObject var tools: LanguageTools
+    @State private var turns = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let color = Module.language.color
 
     var body: some View {
         VStack(spacing: 10) {
@@ -780,74 +783,102 @@ struct LanguageView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            if tools.mode == .translate { translator } else { proofreader }
-            HStack {
-                Muted(footer)
-                Spacer()
+            banner
+            Group {
+                if tools.mode == .translate { translator } else { proofreader }
             }
-            .padding(.horizontal, 4)
+            .transition(.opacity)
         }
+        .animation(reduceMotion ? nil : .spring(duration: 0.35), value: tools.mode)
+        .frame(height: 300, alignment: .top)
         .modifier(NativeTranslation(tools: tools))
+    }
+
+    /// Which way the translation goes, or how many corrections; the engine in the detail.
+    @ViewBuilder private var banner: some View {
+        if tools.mode == .translate {
+            let from = tools.source.isEmpty ? L("Rileva lingua", "Detect language") : LanguageTools.name(tools.source)
+            let to = tools.resultTarget.isEmpty
+                ? (tools.target.isEmpty ? L("automatica", "automatic") : LanguageTools.name(tools.target))
+                : LanguageTools.name(tools.resultTarget)
+            BannerCard(icon: "character.bubble", color: color, title: "\(from) → \(to)", detail: footer) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.5)) { turns += 180 }
+                    tools.swap()
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
+                        .rotationEffect(.degrees(turns))
+                        .frame(width: 30, height: 30)
+                        .background(color.opacity(0.2), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(tools.output.isEmpty)
+                .help(L("Inverti le lingue", "Swap languages"))
+                .accessibilityLabel(L("Inverti le lingue", "Swap languages"))
+                targetMenu
+            }
+            .help(footer)
+            .frame(height: 52)
+        } else {
+            BannerCard(icon: "checkmark.bubble", color: tools.fixedCount > 0 ? .green : color,
+                       title: L("Scrivi in inglese, correggo quando ti fermi", "Write in English, I correct when you pause"),
+                       detail: footer) {
+                if tools.fixedCount > 0 {
+                    StatusPill(text: L("\(tools.fixedCount) correzioni", "\(tools.fixedCount) corrections"), icon: "checkmark", color: .green)
+                        .contentTransition(.numericText())
+                }
+            }
+            .help(footer)
+            .frame(height: 52)
+        }
     }
 
     private var translator: some View {
         HStack(alignment: .top, spacing: 10) {
-            Card(title: tools.source.isEmpty ? L("Testo", "Text") : LanguageTools.name(tools.source) + L(" · rilevato", " · detected"),
-                 icon: "text.bubble") {
+            Pane(title: tools.source.isEmpty ? L("Testo", "Text") : LanguageTools.name(tools.source) + L(" · rilevato", " · detected"),
+                 color: Color(white: 0.7), busy: false) {
                 TextEditor(text: $tools.input)
                     .font(.system(size: 13))
                     .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(height: 150)
-                    .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                    .tint(color)
                     .accessibilityLabel(L("Testo da tradurre", "Text to translate"))
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Chip(title: L("Incolla", "Paste")) { tools.paste() }
                     Chip(title: L("Svuota", "Clear")) { tools.clear() }
                     Spacer()
-                    Muted(L("Traduce quando ti fermi", "Translates when you pause")).opacity(0.7)
                 }
             }
-            IconButton(symbol: "arrow.left.arrow.right", help: L("Inverti le lingue", "Swap languages")) { tools.swap() }
-                .disabled(tools.output.isEmpty)
-                .frame(maxHeight: .infinity)
-            Card(title: tools.resultTarget.isEmpty ? L("Traduzione", "Translation") : LanguageTools.name(tools.resultTarget),
-                 icon: "character.bubble") {
+            Pane(title: tools.resultTarget.isEmpty ? L("Traduzione", "Translation") : LanguageTools.name(tools.resultTarget),
+                 color: color, busy: tools.busy, tinted: true) {
                 ZStack(alignment: .topLeading) {
                     ScrollView {
                         Text(tools.output).font(.system(size: 13)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
+                            .contentTransition(.opacity)
                     }
                     if let problem = tools.problem {
-                        Text(problem).font(.system(size: 12)).foregroundStyle(.orange).padding(10)
+                        Text(problem).font(.system(size: 12)).foregroundStyle(.orange)
                     }
                 }
-                .frame(height: 150)
-                .background(Color.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(alignment: .topTrailing) {
-                    if tools.busy { ProgressView().controlSize(.small).padding(8) }
-                }
-                HStack(spacing: 8) {
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: tools.output)
+                HStack(spacing: 6) {
                     Chip(title: L("Copia", "Copy"), color: .blue) { tools.copy() }.disabled(tools.output.isEmpty)
                     Chip(title: L("Correggi questo", "Correct this")) { tools.handOver() }.disabled(tools.output.isEmpty)
                     Spacer()
-                    targetMenu
                 }
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: .infinity)
     }
 
     private var proofreader: some View {
-        Card(title: L("Scrivi in inglese: quando ti fermi correggo le frasi", "Write in English: when you pause I correct the sentences"),
-             icon: "checkmark.bubble") {
+        VStack(alignment: .leading, spacing: 8) {
             CorrectionEditor(tools: tools)
-                .frame(height: 190)
-                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                .frame(maxHeight: .infinity)
+                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(alignment: .topLeading) { tipView }
                 .overlay(alignment: .topTrailing) {
-                    if tools.busy { ProgressView().controlSize(.small).padding(8) }
+                    if tools.busy { NowDot(color: color, size: 8).padding(10) }
                 }
             HStack(spacing: 8) {
                 Chip(title: L("Copia", "Copy"), color: .blue) { tools.copy() }.disabled(tools.draft.isEmpty)
@@ -858,10 +889,13 @@ struct LanguageView: View {
                 if let problem = tools.problem {
                     Text(problem).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
                 } else if tools.fixedCount > 0 {
-                    Muted(L("Correzioni: \(tools.fixedCount) · ⌘Z annulla", "Corrections: \(tools.fixedCount) · ⌘Z undoes"))
+                    Muted(L("⌘Z annulla", "⌘Z undoes"))
                 }
             }
         }
+        .padding(12)
+        .frame(maxHeight: .infinity)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
     }
 
     /// The small explanation under a corrected word.
@@ -908,6 +942,29 @@ struct LanguageView: View {
             return L("AI: \(tool.name) trovato sul Mac. Invio solo le frasi nuove o cambiate al suo servizio.",
                      "AI: \(tool.name) found on this Mac. Only new or changed sentences go to its service.")
         }
+    }
+}
+
+/// One side of the translator: a small title, a pulsing dot while the engine works, the text and its buttons.
+private struct Pane<Content: View>: View {
+    let title: String
+    let color: Color
+    let busy: Bool
+    var tinted = false
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(color).lineLimit(1)
+                if busy { NowDot(color: color, size: 6) }
+                Spacer(minLength: 0)
+            }
+            content
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(tinted ? color.opacity(0.08) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 

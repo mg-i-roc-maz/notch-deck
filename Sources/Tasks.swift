@@ -196,10 +196,51 @@ struct TodoView: View {
     @State private var query = ""
     @State private var searching = false
     @State private var editing: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let color = Module.todo.color
+
+    /// The lists and the filters of the active list, as one set of tiles.
+    private enum Pick: CaseIterable {
+        case all, day, overdue, upcoming, noDate, done, trash
+        var list: TaskList { self == .done ? .done : self == .trash ? .trash : .active }
+        var filter: TaskFilter {
+            switch self {
+            case .day: return .day
+            case .overdue: return .overdue
+            case .upcoming: return .upcoming
+            case .noDate: return .noDate
+            default: return .all
+            }
+        }
+        var title: String {
+            switch self {
+            case .all: return TaskList.active.title
+            case .done: return TaskList.done.title
+            case .trash: return TaskList.trash.title
+            default: return filter.title
+            }
+        }
+        var color: Color {
+            switch self {
+            case .all: return Module.todo.color
+            case .day: return .blue
+            case .overdue: return .pink
+            case .upcoming: return .indigo
+            case .noDate: return .gray
+            case .done: return .green
+            case .trash: return Color(white: 0.7)
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ModuleHeader(title: Module.todo.title, detail: L("\(active.count) attive", "\(active.count) active")) {
+                if overdue.isEmpty {
+                    StatusPill(text: L("In pari", "All caught up"), icon: "checkmark", color: .green)
+                } else {
+                    StatusPill(text: L("\(overdue.count) scadute", "\(overdue.count) overdue"), icon: "exclamationmark.circle", color: .pink)
+                }
                 IconButton(symbol: "magnifyingglass", help: L("Cerca", "Search"), active: searching) {
                     searching.toggle()
                     if !searching { query = "" }
@@ -212,69 +253,118 @@ struct TodoView: View {
                     }
                 }
             }
-            if agenda.remindersDenied {
-                PrivacyLink(L("Promemoria", "Reminders"), pane: "Privacy_Reminders")
-            }
-            if let problem = tasks.problem { Muted(problem).foregroundStyle(.red) }
+            banner
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(TaskList.allCases, id: \.self) { item in
-                        Button { list = item } label: {
-                            HStack {
-                                Image(systemName: item.icon).frame(width: 16)
-                                Text(item.title).font(.system(size: 13, weight: .semibold))
-                                Spacer()
-                                Muted("\(count(item))")
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 6)
-                            .background(list == item ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                VStack(spacing: 8) {
+                    let dueToday = agenda.reminders.filter { $0.start.map(Calendar.current.isDateInToday) ?? false }
+                    let doneToday = dueToday.filter(\.done).count
+                    ZStack {
+                        Ring(value: dueToday.isEmpty ? 0 : Double(doneToday) / Double(dueToday.count), color: color, size: 112)
+                        Ring(value: active.isEmpty ? 0 : Double(overdue.count) / Double(active.count), color: .pink, size: 84, delay: 0.12)
+                        Text("\(doneToday)/\(dueToday.count)").font(.system(size: 17, weight: .bold)).monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                    .frame(width: 116, height: 116)
+                    .accessibilityElement()
+                    .accessibilityLabel(L("Oggi fatte \(doneToday) di \(dueToday.count), scadute \(overdue.count)",
+                                          "Today \(doneToday) of \(dueToday.count) done, \(overdue.count) overdue"))
+                    VStack(spacing: 3) {
+                        StatRow(title: L("Fatte oggi", "Done today"), value: "\(doneToday)/\(dueToday.count)", color: color)
+                        StatRow(title: L("Scadute", "Overdue"), value: "\(overdue.count)", color: .pink)
                     }
                 }
-                .frame(width: 140)
-                VStack(alignment: .leading, spacing: 8) {
-                    if searching {
-                        TextField(L("Cerca nelle attività", "Search tasks"), text: $query).textFieldStyle(.roundedBorder)
-                    }
+                .frame(width: 130)
+                VStack(alignment: .leading, spacing: 6) {
                     if list == .active {
                         HStack(spacing: 6) {
+                            Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(color)
                             TextField(L("Nuova attività, poi Invio", "New task, then Return"), text: $draft)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.plain)
                                 .onSubmit { tasks.add(draft, due: due.date); draft = "" }
                             Picker("", selection: $due) {
                                 ForEach(DueChoice.allCases, id: \.self) { Text($0.title).tag($0) }
                             }
-                            .labelsHidden().frame(width: 120)
+                            .labelsHidden().frame(width: 112).controlSize(.small)
                             .accessibilityLabel(L("Scadenza", "Due"))
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(TaskFilter.allCases, id: \.self) { item in
-                                    Chip(title: "\(item.title) \(active.filter(item.keeps).count)",
-                                         color: filter == item ? .blue : Color.white.opacity(0.1)) { filter = item }
-                                }
-                            }
-                        }
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10).frame(height: 30)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
                     }
                     ScrollView {
-                        LeadingStack(spacing: 6) {
+                        LeadingStack(spacing: 2) {
                             if list == .trash { trashRows } else { taskRows }
                         }
+                        .animation(reduceMotion ? nil : .spring(duration: 0.4), value: shown.map(\.id))
+                        .animation(reduceMotion ? nil : .spring(duration: 0.4), value: tasks.trash.map(\.id))
                     }
                 }
+                .frame(maxWidth: .infinity)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
+                    ForEach(Pick.allCases, id: \.self) { pick in
+                        StatTile(value: "\(count(pick))", title: pick.title, color: pick.color,
+                                 selected: list == pick.list && (pick.list != .active || filter == pick.filter)) {
+                            list = pick.list
+                            filter = pick.filter
+                        }
+                        .frame(height: 44)
+                    }
+                }
+                .frame(width: 160)
             }
         }
         .frame(height: inWindow ? nil : 300, alignment: .top)
         .frame(minHeight: inWindow ? 480 : nil)
     }
 
-    private var active: [Item] { agenda.reminders.filter { !$0.done } }
+    /// The oldest overdue task, the next due one, the search field while searching.
+    @ViewBuilder private var banner: some View {
+        if searching {
+            TextField(L("Cerca nelle attività", "Search tasks"), text: $query).textFieldStyle(.roundedBorder).frame(height: 52)
+        } else if agenda.remindersDenied {
+            BannerCard(icon: "lock", color: .orange, title: L("Nessun accesso ai Promemoria", "No access to Reminders"),
+                       detail: L("Apri le impostazioni e attivalo", "Open the settings and turn it on")) {
+                Chip(title: L("Apri", "Open")) {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!)
+                }
+            }
+            .frame(height: 52)
+        } else if let problem = tasks.problem {
+            BannerCard(icon: "exclamationmark.triangle", color: .red, title: L("Qualcosa non è andato", "Something went wrong"), detail: problem) { EmptyView() }
+                .frame(height: 52)
+        } else if let late = overdue.first {
+            BannerSlot(key: late.id) {
+                BannerCard(icon: "exclamationmark.circle", color: color, pulse: true,
+                           title: L("Scaduta: ", "Overdue: ") + late.title,
+                           detail: (late.start.map { late.allDay ? dayText($0) : "\(dayText($0)) \(timeText($0))" } ?? "")
+                               + (overdue.count > 1 ? L(" · +\(overdue.count - 1) altre", " · +\(overdue.count - 1) more") : "")) {
+                    Chip(title: L("Completa", "Complete"), color: .blue) { tasks.toggle(late) }
+                    Chip(title: L("Domani", "Tomorrow")) {
+                        tasks.update(late, title: late.title, due: DueChoice.tomorrow.date, allDay: false, notes: late.notes)
+                    }
+                }
+            }
+        } else if let next = active.first(where: { $0.start != nil }), let start = next.start {
+            BannerSlot(key: next.id) {
+                BannerCard(icon: "checklist", color: color, title: L("Prossima: ", "Next: ") + next.title,
+                           detail: next.allDay ? dayText(start) : "\(dayText(start)) \(timeText(start))") {
+                    Chip(title: L("Completa", "Complete"), color: .blue) { tasks.toggle(next) }
+                }
+            }
+        } else {
+            BannerSlot(key: "clear") {
+                BannerCard(icon: "checkmark", color: .green, title: L("Niente in scadenza", "Nothing due"),
+                           detail: L("Scrivi qui sotto una nuova attività", "Write a new task below")) { EmptyView() }
+            }
+        }
+    }
 
-    private func count(_ list: TaskList) -> Int {
-        switch list {
-        case .active: return active.count
+    private var active: [Item] { agenda.reminders.filter { !$0.done } }
+    private var overdue: [Item] { active.filter(\.overdue) }
+
+    private func count(_ pick: Pick) -> Int {
+        switch pick.list {
+        case .active: return active.filter(pick.filter.keeps).count
         case .done: return agenda.reminders.filter(\.done).count
         case .trash: return tasks.trash.count
         }
@@ -286,29 +376,14 @@ struct TodoView: View {
     }
 
     @ViewBuilder private var taskRows: some View {
-        if shown.isEmpty { Muted(L("Nessuna attività", "No tasks")) }
-        ForEach(shown) { item in
+        if shown.isEmpty { Muted(L("Nessuna attività", "No tasks")).padding(.top, 4) }
+        ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
             if editing == item.id {
                 TaskEditor(item: item, tasks: tasks) { editing = nil }
             } else {
-                HStack(spacing: 10) {
-                    Button { tasks.toggle(item) } label: {
-                        Image(systemName: item.done ? "checkmark.circle.fill" : "circle").font(.system(size: 16))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.done ? L("Segna da fare", "Mark as not done") : L("Completa", "Complete"))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            .strikethrough(item.done)
-                        if let start = item.start {
-                            Text(L("Scadenza ", "Due ") + (item.allDay ? dayText(start) : "\(dayText(start)) \(timeText(start))"))
-                                .font(.system(size: 11)).foregroundStyle(item.overdue ? .red : .secondary)
-                        }
-                    }
-                    Spacer()
-                    IconButton(symbol: "pencil", help: L("Modifica", "Edit")) { editing = item.id }
-                    IconButton(symbol: "trash", help: L("Sposta nel cestino", "Move to trash")) { tasks.delete(item) }
-                }
+                TaskRow(item: item, color: color, toggle: { tasks.toggle(item) }, edit: { editing = item.id }, delete: { tasks.delete(item) })
+                    .arrive(index)
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .move(edge: .trailing))))
             }
         }
     }
@@ -328,7 +403,48 @@ struct TodoView: View {
                 Chip(title: L("Ripristina", "Restore"), color: .blue) { tasks.restore(entry) }
                 IconButton(symbol: "xmark", help: L("Elimina definitivamente", "Delete forever")) { tasks.erase(entry) }
             }
+            .padding(.vertical, 3)
+            .transition(.opacity.combined(with: .move(edge: .trailing)))
         }
+    }
+}
+
+/// One task: a ring that fills with a bounce when it is done; edit and delete show under the pointer.
+private struct TaskRow: View {
+    let item: Item
+    let color: Color
+    let toggle: () -> Void
+    let edit: () -> Void
+    let delete: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: toggle) {
+                Image(systemName: item.done ? "checkmark.circle.fill" : "circle").font(.system(size: 17))
+                    .foregroundStyle(item.done ? .green : item.overdue ? .pink : color)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: item.done)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(item.done ? L("Segna da fare", "Mark as not done") : L("Completa", "Complete"))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    .strikethrough(item.done).foregroundStyle(item.done ? .secondary : .primary)
+                if let start = item.start {
+                    Text(L("Scadenza ", "Due ") + (item.allDay ? dayText(start) : "\(dayText(start)) \(timeText(start))"))
+                        .font(.system(size: 11)).foregroundStyle(item.overdue ? .pink : .secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            IconButton(symbol: "pencil", help: L("Modifica", "Edit"), action: edit).opacity(hovering ? 1 : 0)
+            IconButton(symbol: "trash", help: L("Sposta nel cestino", "Move to trash"), action: delete).opacity(hovering ? 1 : 0)
+        }
+        .padding(.vertical, 3).padding(.horizontal, 4)
+        .background(Color.white.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 

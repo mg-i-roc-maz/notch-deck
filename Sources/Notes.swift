@@ -231,14 +231,20 @@ final class Notes: ObservableObject {
 struct NotesView: View {
     @ObservedObject var notes: Notes
     var inWindow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let color = Module.notes.color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ModuleHeader(title: Module.notes.title,
-                         detail: notes.syncing ? L("sincronizzazione con Note…", "syncing with Notes…") : "\(notes.all.count)") {
-                IconButton(symbol: "plus", help: L("Nuova nota", "New note")) { notes.create() }
+            ModuleHeader(title: Module.notes.title, detail: "\(notes.all.count)") {
+                if notes.syncing {
+                    StatusPill(text: L("Sincronizzazione con Note…", "Syncing with Notes…"), icon: "arrow.triangle.2.circlepath", color: color, pulse: true)
+                } else {
+                    StatusPill(text: L("Salvate sul Mac", "Saved on this Mac"), icon: "checkmark", color: color)
+                }
+                IconButton(symbol: "plus", help: L("Nuova nota", "New note")) { withAnimation(.spring(duration: 0.35)) { notes.create() } }
                 if let id = notes.selected {
-                    IconButton(symbol: "trash", help: L("Elimina nota", "Delete note")) { notes.delete(id) }
+                    IconButton(symbol: "trash", help: L("Elimina nota", "Delete note")) { withAnimation(.spring(duration: 0.35)) { notes.delete(id) } }
                 }
                 if !inWindow {
                     IconButton(symbol: "macwindow", help: L("Apri la finestra Note", "Open the Notes window")) {
@@ -248,43 +254,107 @@ struct NotesView: View {
                     }
                 }
             }
-            if let problem = notes.problem { Muted(problem).foregroundStyle(.orange) }
+            banner
             HStack(alignment: .top, spacing: 12) {
                 ScrollView {
-                    LeadingStack(spacing: 4) {
+                    LeadingStack(spacing: 6) {
                         if notes.all.isEmpty { Muted(L("Nessuna nota", "No notes")) }
-                        ForEach(notes.all) { note in
-                            Button { notes.selected = note.id } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(note.title.isEmpty ? L("Nuova nota", "New note") : note.title)
-                                        .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                                    Muted(note.updated.formatted(date: .abbreviated, time: .shortened))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(notes.selected == note.id ? Color.white.opacity(0.12) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 8))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                        ForEach(Array(notes.all.enumerated()), id: \.element.id) { index, note in
+                            NoteCard(note: note, selected: notes.selected == note.id, color: color) { notes.selected = note.id }
+                                .arrive(index)
                         }
                     }
+                    .animation(reduceMotion ? nil : .spring(duration: 0.35), value: notes.all.map(\.id))
                 }
-                .frame(width: inWindow ? 240 : 200)
+                .frame(width: inWindow ? 240 : 210)
                 if let id = notes.selected {
                     TextEditor(text: Binding(get: { notes.body(id) }, set: { notes.update(id, $0) }))
                         .font(.system(size: 13))
+                        .tint(color)
                         .scrollContentBackground(.hidden)
                         .padding(8)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                         .accessibilityLabel(L("Testo della nota", "Note text"))
+                        .id(id)
+                        .transition(.opacity.combined(with: .offset(y: 6)))
                 } else {
-                    Muted(L("Crea una nota con +", "Create a note with +"))
+                    VStack(spacing: 8) {
+                        Image(systemName: "square.and.pencil").font(.system(size: 26)).foregroundStyle(color)
+                        Muted(L("Crea una nota con +", "Create a note with +"))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
                 }
             }
+            .animation(reduceMotion ? nil : .spring(duration: 0.35), value: notes.selected)
         }
         .frame(height: inWindow ? nil : 300, alignment: .top)
         .frame(minHeight: inWindow ? 440 : nil)
         .onDisappear { notes.save() }
+    }
+
+    /// The note being written, how long it is and when it was saved.
+    @ViewBuilder private var banner: some View {
+        if let problem = notes.problem {
+            BannerCard(icon: "exclamationmark.triangle", color: .orange, title: L("Sincronizzazione con Note", "Syncing with Notes"), detail: problem) { EmptyView() }
+                .frame(height: 52)
+        } else if let id = notes.selected, let note = notes.all.first(where: { $0.id == id }) {
+            let words = note.body.split { $0.isWhitespace || $0.isNewline }.count
+            BannerSlot(key: id.uuidString) {
+                BannerCard(icon: "pencil.line", color: color,
+                           title: L("Stai scrivendo: ", "Writing: ") + (note.title.isEmpty ? L("Nuova nota", "New note") : note.title),
+                           detail: L("\(words) parole · modificata ", "\(words) words · edited ") + note.updated.formatted(.relative(presentation: .named))) {
+                    Chip(title: L("Copia", "Copy")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(note.body, forType: .string)
+                    }
+                }
+            }
+        } else {
+            BannerSlot(key: "none") {
+                BannerCard(icon: "note.text", color: color, title: L("Nessuna nota aperta", "No note open"),
+                           detail: L("Scegline una o creane una nuova con +", "Pick one, or create a new one with +")) {
+                    Chip(title: L("Nuova nota", "New note"), color: color.opacity(0.35)) { notes.create() }
+                }
+            }
+        }
+    }
+}
+
+/// A note in the list: its initial in a square, the title, when it changed and how it starts.
+private struct NoteCard: View {
+    let note: Note
+    let selected: Bool
+    let color: Color
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let title = note.title.isEmpty ? L("Nuova nota", "New note") : note.title
+        let preview = note.body.split(separator: "\n").dropFirst().first.map(String.init) ?? ""
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(String(title.prefix(1)).uppercased())
+                    .font(.system(size: 13, weight: .bold)).foregroundStyle(selected ? color : .white)
+                    .frame(width: 28, height: 28)
+                    .background((selected ? color : Color.white).opacity(selected ? 0.25 : 0.1), in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(note.updated.formatted(date: .abbreviated, time: .shortened) + (preview.isEmpty ? "" : " · " + preview))
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? color.opacity(0.16) : Color.white.opacity(hovering ? 0.1 : 0.05), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(PressStyle())
+        .offset(y: hovering && !reduceMotion ? -1 : 0)
+        .animation(.spring(duration: 0.25), value: hovering)
+        .animation(.spring(duration: 0.3), value: selected)
+        .onHover { hovering = $0 }
     }
 }

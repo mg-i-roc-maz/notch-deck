@@ -1,0 +1,194 @@
+import SwiftUI
+
+/// Terminals, HostsSwap profiles and VPNs on one screen; the banner follows the VPN that is changing.
+struct DevView: View {
+    @ObservedObject var terminals: Terminals
+    @ObservedObject var hosts: Hosts
+    @ObservedObject var vpn: VPN
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let color = Module.dev.color
+
+    var body: some View {
+        let connected = vpn.connections.filter { $0.state == .on }
+        VStack(alignment: .leading, spacing: 10) {
+            ModuleHeader(title: Module.dev.title,
+                         detail: L("\(terminals.sessions.count) terminali", "\(terminals.sessions.count) terminals")) {
+                StatusPill(text: connected.isEmpty ? L("Nessuna VPN", "No VPN")
+                                                   : L("\(connected.count) VPN connesse", "\(connected.count) VPN connected"),
+                           icon: "lock.shield", color: connected.isEmpty ? .secondary : color)
+                    .help(vpn.summary)
+            }
+            banner(connected)
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(L("TERMINALI", "TERMINALS"))
+                    ScrollView {
+                        LeadingStack(spacing: 2) {
+                            if terminals.sessions.isEmpty { Muted(L("Nessun terminale aperto", "No open terminal")) }
+                            ForEach(Array(terminals.sessions.enumerated()), id: \.element.id) { index, session in
+                                terminalRow(session).arrive(index)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 84)
+                    Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
+                    HStack {
+                        SectionLabel("HOSTSSWAP")
+                        Spacer()
+                        Button(L("Apri", "Open")) { hosts.openApp() }.buttonStyle(.link).font(.system(size: 11))
+                    }
+                    .padding(.top, 2)
+                    if hosts.profiles.isEmpty { Muted(hosts.problem ?? L("Nessun profilo", "No profile")).lineLimit(1) }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(hosts.profiles) { profile in
+                                Button { hosts.toggle(profile) } label: {
+                                    HStack(spacing: 5) {
+                                        if profile.active { Circle().fill(color).frame(width: 6, height: 6) }
+                                        Text(profile.name).lineLimit(1)
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(profile.active ? color : .white)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(profile.active ? color.opacity(0.2) : Color.white.opacity(0.08), in: Capsule())
+                                }
+                                .buttonStyle(PressStyle())
+                                .accessibilityAddTraits(profile.active ? .isSelected : [])
+                            }
+                        }
+                    }
+                    if !hosts.profiles.isEmpty, let problem = hosts.problem { Muted(problem).lineLimit(1) }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel("VPN")
+                    ScrollView {
+                        LeadingStack(spacing: 6) {
+                            if vpn.connections.isEmpty { Muted(L("Nessuna VPN trovata", "No VPN found")) }
+                            ForEach(Array(vpn.connections.enumerated()), id: \.element.id) { index, connection in
+                                VPNTile(connection: connection, color: color) { vpn.toggle(connection) }.arrive(index)
+                            }
+                            if vpn.wireGuardEmpty {
+                                Button { vpn.openWireGuard() } label: {
+                                    Muted(L("WireGuard: macOS non elenca nessun tunnel. Apri WireGuard", "WireGuard: macOS lists no tunnel. Open WireGuard"))
+                                        .multilineTextAlignment(.leading)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .frame(width: 260)
+            }
+            .animation(reduceMotion ? nil : .spring(duration: 0.4), value: vpn.connections.map { "\($0.id)\($0.state)" })
+        }
+        .frame(height: 300, alignment: .top)
+    }
+
+    /// A VPN changing, a missing permission, the VPNs connected, or the command running.
+    @ViewBuilder private func banner(_ connected: [Connection]) -> some View {
+        if let changing = vpn.connections.first(where: { $0.state == .changing }) {
+            BannerSlot(key: "changing" + changing.id) {
+                BannerCard(icon: "lock.shield", color: color, pulse: true,
+                           title: L("In corso: \(changing.name)…", "Working: \(changing.name)…"), detail: changing.detail) { EmptyView() }
+            }
+        } else if vpn.needsPermission {
+            BannerCard(icon: "hand.raised", color: .orange, title: L("Tunnelblick: manca il permesso di Automazione", "Tunnelblick: Automation permission missing"),
+                       detail: L("Serve per connettere e disconnettere", "Needed to connect and disconnect")) {
+                Chip(title: L("Consenti", "Allow")) { vpn.openAutomationSettings() }
+            }
+            .frame(height: 52)
+        } else if let problem = vpn.problem {
+            BannerCard(icon: "exclamationmark.triangle", color: .orange, title: "VPN", detail: problem) { EmptyView() }
+                .frame(height: 52)
+        } else if let first = connected.first {
+            BannerSlot(key: "on" + connected.map(\.id).joined()) {
+                BannerCard(icon: "lock.shield.fill", color: color,
+                           title: connected.count == 1 ? L("VPN connessa: \(first.name)", "VPN connected: \(first.name)")
+                                                       : L("VPN connesse: ", "VPNs connected: ") + connected.map(\.name).joined(separator: ", "),
+                           detail: first.detail) {
+                    Chip(title: L("Disconnetti", "Disconnect")) { vpn.toggle(first) }
+                }
+            }
+        } else if let running = terminals.sessions.first(where: \.busy) {
+            BannerSlot(key: "run" + running.id) {
+                BannerCard(icon: "terminal", color: color, title: L("In esecuzione: ", "Running: ") + running.command,
+                           detail: L("Nessuna VPN connessa", "No VPN connected")) {
+                    Chip(title: L("Mostra", "Show")) { terminals.focus(running) }
+                }
+            }
+        } else {
+            BannerSlot(key: "idle") {
+                BannerCard(icon: "chevron.left.forwardslash.chevron.right", color: color, title: L("Nessuna VPN connessa", "No VPN connected"),
+                           detail: L("Nessun comando in esecuzione", "No command running")) { EmptyView() }
+            }
+        }
+    }
+
+    private func terminalRow(_ session: Session) -> some View {
+        Button { terminals.focus(session) } label: {
+            HStack(spacing: 8) {
+                if session.busy { NowDot(color: .green, size: 7) } else {
+                    Circle().fill(Color.gray).frame(width: 7, height: 7).frame(width: 11, height: 11)
+                }
+                Text(session.command).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Text(session.busy ? L("in esecuzione", "running") : L("pronto", "idle"))
+                    .font(.system(size: 11)).foregroundStyle(session.busy ? .green : .secondary)
+            }
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L("Porta in primo piano", "Bring to front"))
+    }
+}
+
+/// One VPN: its state, the automatic login key for Tunnelblick, a switch.
+private struct VPNTile: View {
+    let connection: Connection
+    let color: Color
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                switch connection.state {
+                case .on: NowDot(color: color, size: 7)
+                case .changing: Circle().fill(Color.orange).frame(width: 7, height: 7).frame(width: 11, height: 11)
+                case .off: Circle().fill(Color.white.opacity(0.3)).frame(width: 7, height: 7).frame(width: 11, height: 11)
+                }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(connection.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(connection.detail + " · " + status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if connection.kind == .tunnelblick {
+                Button { LoginWindow.show(connection.target) } label: {
+                    Image(systemName: Login.configured.contains(connection.target) ? "key.fill" : "key").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L("Accesso automatico", "Automatic login"))
+                .accessibilityLabel(L("Accesso automatico", "Automatic login"))
+            }
+            Toggle("", isOn: Binding(get: { connection.state != .off }, set: { _ in toggle() }))
+                .toggleStyle(.switch).controlSize(.mini).labelsHidden().tint(color)
+                .disabled(connection.state == .changing)
+                .accessibilityLabel(connection.name)
+        }
+        .padding(8)
+        .background(connection.state == .on ? color.opacity(0.14) : Color.white.opacity(hovering ? 0.1 : 0.06), in: RoundedRectangle(cornerRadius: 12))
+        .onHover { hovering = $0 }
+        .animation(.spring(duration: 0.3), value: connection.state)
+    }
+
+    private var status: String {
+        switch connection.state {
+        case .on: return L("connessa", "connected")
+        case .off: return L("disconnessa", "disconnected")
+        case .changing: return L("in corso…", "working…")
+        }
+    }
+}

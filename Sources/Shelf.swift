@@ -102,47 +102,62 @@ final class Shelf: NSObject, ObservableObject, NSSharingServiceDelegate, NSShari
 struct ShelfView: View {
     @ObservedObject var shelf: Shelf
     var targeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let color = Module.shelf.color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ModuleHeader(title: Module.shelf.title, detail: detail) {
+                if !shelf.selected.isEmpty {
+                    StatusPill(text: L("\(shelf.selected.count) selezionati", "\(shelf.selected.count) selected"), icon: "checkmark.circle", color: color)
+                }
                 if !shelf.files.isEmpty {
                     IconButton(symbol: shelf.selected.count == shelf.files.count ? "checkmark.circle.fill" : "checkmark.circle",
                                help: L("Seleziona tutto", "Select all")) { shelf.selectAll() }
-                    IconButton(symbol: "trash", help: L("Svuota lo shelf", "Clear the shelf")) { shelf.clear() }
+                    IconButton(symbol: "trash", help: L("Svuota lo shelf", "Clear the shelf")) { withAnimation(.spring(duration: 0.35)) { shelf.clear() } }
                 }
                 IconButton(symbol: "plus", help: L("Scegli file…", "Choose files…")) { shelf.choose() }
             }
+            BannerCard(icon: targeted ? "arrow.down.circle.fill" : "tray.and.arrow.down", color: targeted ? .blue : color,
+                       pulse: targeted, dashed: !targeted,
+                       title: targeted ? L("Rilascia per aggiungere", "Drop to add") : L("Rilascia qui i file", "Drop files here"),
+                       detail: shelf.files.isEmpty ? L("Poi condividili con AirDrop, Messaggi, Mail e altro", "Then share them with AirDrop, Messages, Mail and more")
+                                                   : L("Trascinali fuori, in qualsiasi app", "Drag them out, into any app")) { EmptyView() }
+                .frame(height: 52)
+                .scaleEffect(targeted && !reduceMotion ? 1.02 : 1)
+                .animation(.spring(duration: 0.3), value: targeted)
             if shelf.files.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray.and.arrow.down").font(.system(size: 30))
-                    Text(L("Trascina qui i file", "Drag files here")).font(.system(size: 14, weight: .semibold))
-                    Muted(L("Poi condividili con AirDrop, Messaggi, Mail e altro", "Then share them with AirDrop, Messages, Mail and more"))
+                HStack(spacing: 10) {
+                    ForEach(0..<4, id: \.self) { index in
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                            .frame(width: 104, height: 118)
+                            .overlay(Image(systemName: "doc").font(.system(size: 22)).foregroundStyle(.white.opacity(0.2)))
+                            .arrive(index)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
-                    .foregroundStyle(targeted ? Color.blue : Color.white.opacity(0.3)))
+                Spacer(minLength: 0)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(shelf.files, id: \.self) { url in tile(url) }
+                        ForEach(Array(shelf.files.enumerated()), id: \.element) { index, url in tile(url).arrive(index) }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.35), value: shelf.files)
                 }
-                .frame(height: 150)
-                HStack(spacing: 14) {
-                    Muted(shelf.selected.isEmpty ? L("Condividi tutto", "Share all")
-                                                 : L("Condividi \(shelf.selected.count) selezionati", "Share \(shelf.selected.count) selected"))
-                    Spacer()
-                    channel(.sendViaAirDrop, "AirDrop")
-                    channel(.composeMessage, L("Messaggi", "Messages"))
-                    channel(.composeEmail, "Mail")
+                .frame(height: 122)
+                HStack(spacing: 8) {
+                    channel(.sendViaAirDrop, "AirDrop", .blue)
+                    channel(.composeMessage, L("Messaggi", "Messages"), .green)
+                    channel(.composeEmail, "Mail", .cyan)
                     ShareIcon(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil),
-                              title: L("Copia", "Copy"), enabled: true) { shelf.copy() }
+                              title: L("Copia", "Copy"), color: color, enabled: true) { shelf.copy() }
                     ShareIcon(image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil),
-                              title: L("Mostra nel Finder", "Show in Finder"), enabled: true) { shelf.reveal() }
+                              title: L("Mostra nel Finder", "Show in Finder"), color: .teal, enabled: true) { shelf.reveal() }
                     MoreButton(shelf: shelf)
+                        .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
                 }
             }
         }
@@ -150,29 +165,37 @@ struct ShelfView: View {
     }
 
     private var detail: String {
-        shelf.files.isEmpty ? "" : L("\(shelf.files.count) file", "\(shelf.files.count) files")
+        guard !shelf.files.isEmpty else { return "" }
+        let bytes = shelf.files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        let size = bytes > 0 ? " · " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) : ""
+        return L("\(shelf.files.count) file", "\(shelf.files.count) files") + size
     }
 
-    private func channel(_ name: NSSharingService.Name, _ title: String) -> some View {
-        ShareIcon(image: NSSharingService(named: name)?.image, title: title, enabled: shelf.canShare(name)) { shelf.share(name) }
+    private func channel(_ name: NSSharingService.Name, _ title: String, _ tint: Color) -> some View {
+        ShareIcon(image: NSSharingService(named: name)?.image, title: title, color: tint, enabled: shelf.canShare(name)) { shelf.share(name) }
     }
 
     private func tile(_ url: URL) -> some View {
         let isSelected = shelf.selected.contains(url)
-        return VStack(spacing: 6) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 64, height: 64)
-            Text(url.lastPathComponent).font(.system(size: 11)).lineLimit(2).multilineTextAlignment(.center)
+        return VStack(spacing: 5) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 56, height: 56)
+            Text(url.lastPathComponent).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
         }
-        .frame(width: 104, height: 130)
-        .background(isSelected ? Color.blue.opacity(0.35) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 6)
+        .frame(width: 104, height: 118)
+        .background(isSelected ? Color.blue.opacity(0.3) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         .overlay(alignment: .topTrailing) {
-            Button { shelf.remove(url) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)) }
+            Button { withAnimation(.spring(duration: 0.35)) { shelf.remove(url) } } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)) }
                 .buttonStyle(.plain).padding(5)
                 .accessibilityLabel(L("Togli \(url.lastPathComponent)", "Remove \(url.lastPathComponent)"))
         }
         .overlay(alignment: .topLeading) {
-            if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.blue).padding(5) }
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.blue).padding(5)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
         }
+        .animation(.spring(duration: 0.3, bounce: 0.5), value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture { shelf.toggle(url) }
         // Files can be dragged back out of the shelf, into any app.
@@ -183,23 +206,34 @@ struct ShelfView: View {
     }
 }
 
-/// A sharing channel shown by its icon; the name is in the tooltip and for VoiceOver.
+/// A sharing channel as a tile: its icon in a tinted square and its name.
 struct ShareIcon: View {
     let image: NSImage?
     let title: String
+    var color: Color = .white
     let enabled: Bool
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Group {
-                if let image { Image(nsImage: image).resizable().scaledToFit() } else { Image(systemName: "square.and.arrow.up") }
+            VStack(spacing: 4) {
+                Group {
+                    if let image { Image(nsImage: image).resizable().scaledToFit() } else { Image(systemName: "square.and.arrow.up") }
+                }
+                .frame(width: 18, height: 18)
+                .frame(width: 30, height: 30)
+                .background(color.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .frame(width: 26, height: 26)
-            .padding(6)
-            .background(Color.white.opacity(0.1), in: Circle())
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(Color.white.opacity(hovering ? 0.13 : 0.07), in: RoundedRectangle(cornerRadius: 13))
+            .contentShape(RoundedRectangle(cornerRadius: 13))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
+        .offset(y: hovering ? -2 : 0)
+        .animation(.spring(duration: 0.25), value: hovering)
+        .onHover { hovering = $0 && enabled }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
         .help(title)
