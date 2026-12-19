@@ -12,6 +12,8 @@ struct Session: Identifiable {
 @MainActor
 final class Terminals: ObservableObject {
     @Published private(set) var sessions: [Session] = []
+    /// The last ▶ could not reach Terminal or iTerm2: macOS has not given the app the Automation permission.
+    @Published private(set) var needsPermission = false
     private var loading = false
 
     func refresh() {
@@ -81,7 +83,23 @@ final class Terminals: ObservableObject {
             """)
         }
         let found = scripts
-        Task.detached { for script in found { _ = runTool("/usr/bin/osascript", ["-e", script, tty], timeout: 60) } }
+        let apps = ["com.apple.Terminal", "com.googlecode.iterm2"].filter(isRunning)
+        Task { @MainActor in
+            let worked = await Task.detached {
+                found.map { runTool("/usr/bin/osascript", ["-e", $0, tty], timeout: 60).status == 0 }.contains(true)
+            }.value
+            needsPermission = !found.isEmpty && !worked
+            // Without the permission the right tab cannot be chosen: bring the terminal app forward all the same.
+            if !worked {
+                for bundle in apps { NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate() }
+            }
+        }
+    }
+
+    func openAutomationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func openNew() {
