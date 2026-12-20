@@ -283,7 +283,7 @@ enum EyeOverlay {
             window.backgroundColor = .clear
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            window.contentView = FirstClickHostingView(rootView: EyeBreakView(end: Date().addingTimeInterval(Double(seconds))) { hide() })
+            window.contentView = FirstClickHostingView(rootView: EyeBreakView(seconds: Double(seconds), end: Date().addingTimeInterval(Double(seconds))) { hide() })
             window.setFrame(screen.frame, display: true)
             window.orderFrontRegardless()
             if windows.isEmpty { window.makeKey() }
@@ -298,27 +298,99 @@ enum EyeOverlay {
     }
 }
 
+/// A green ring that empties in the seconds of the break, over a dark screen with a soft glow.
 private struct EyeBreakView: View {
+    let seconds: Double
     let end: Date
     let skip: () -> Void
+    @State private var shown = false
+    @State private var glow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let color = Module.health.color
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.85)
-            VStack(spacing: 16) {
-                Image(systemName: "eye").font(.system(size: 48))
-                Text(L("Pausa per gli occhi", "Eye break")).font(.system(size: 28, weight: .bold))
-                Text(L("Guarda qualcosa a 6 metri per 20 secondi", "Look at something 20 feet away for 20 seconds"))
-                    .font(.system(size: 16)).foregroundStyle(.secondary)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("\(max(0, Int(end.timeIntervalSince(context.date).rounded(.up))))")
-                        .font(.system(size: 40, weight: .semibold)).monospacedDigit()
+            Color(red: 0.04, green: 0.06, blue: 0.05).opacity(0.94)
+            VStack(spacing: 28) {
+                // Smooth while it runs; with Reduce Motion it moves once a second.
+                TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 1.0 / 30)) { context in
+                    ring(left: max(0, end.timeIntervalSince(context.date)))
                 }
-                Button(L("Salta", "Skip"), action: skip).keyboardShortcut(.cancelAction).controlSize(.large)
+                .background {
+                    Circle()
+                        .fill(RadialGradient(colors: [color.opacity(0.28), color.opacity(0)], center: .center, startRadius: 0, endRadius: 260))
+                        .frame(width: 520, height: 520)
+                        .scaleEffect(glow ? 1.04 : 0.96)
+                        .opacity(glow ? 0.7 : 0.35)
+                        .allowsHitTesting(false)
+                }
+                VStack(spacing: 8) {
+                    Text(L("Pausa per gli occhi", "Eye break")).font(.system(size: 30, weight: .bold))
+                    Text(L("Guarda qualcosa a 6 metri, finché l'anello non si svuota",
+                           "Look at something 20 feet away until the ring empties"))
+                        .font(.system(size: 16)).foregroundStyle(.white.opacity(0.72))
+                }
+                Button(action: skip) {
+                    Text(L("Salta  ·  esc", "Skip  ·  esc")).font(.system(size: 14, weight: .medium))
+                }
+                .buttonStyle(EyeSkipStyle())
+                .keyboardShortcut(.cancelAction)
             }
             .foregroundStyle(.white)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.96)
+            .opacity(shown ? 1 : 0)
         }
         .environment(\.colorScheme, .dark)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.5)) { shown = true }
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 4).repeatForever(autoreverses: true)) { glow = true }
+        }
+    }
+
+    private func ring(left: TimeInterval) -> some View {
+        ZStack {
+            Circle().stroke(.white.opacity(0.08), lineWidth: 10)
+            Circle()
+                .trim(from: 0, to: seconds > 0 ? left / seconds : 0)
+                .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: color.opacity(0.5), radius: 8)
+            VStack(spacing: 4) {
+                Image(systemName: "eye").font(.system(size: 28, weight: .medium)).foregroundStyle(color)
+                Text("\(Int(left.rounded(.up)))")
+                    .font(.system(size: 84, weight: .semibold)).monospacedDigit()
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(reduceMotion ? nil : .snappy, value: Int(left.rounded(.up)))
+                Text(L("SECONDI", "SECONDS")).font(.system(size: 13, weight: .medium)).tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.62))
+            }
+        }
+        .frame(width: 260, height: 260)
+    }
+}
+
+/// The Skip capsule of the eye break: glass that brightens under the pointer.
+private struct EyeSkipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        EyeSkipLabel(label: configuration.label, pressed: configuration.isPressed)
+    }
+}
+
+private struct EyeSkipLabel<Content: View>: View {
+    let label: Content
+    let pressed: Bool
+    @State private var hover = false
+
+    var body: some View {
+        label
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .frame(height: 44)
+            .background(.white.opacity(pressed ? 0.22 : hover ? 0.16 : 0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14)))
+            .contentShape(Capsule())
+            .onHover { hover = $0 }
     }
 }
 
