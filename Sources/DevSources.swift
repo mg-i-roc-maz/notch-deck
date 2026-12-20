@@ -56,13 +56,27 @@ final class Terminals: ObservableObject {
             scripts.append(("com.apple.Terminal", """
             on run argv
                 tell application "Terminal"
-                    repeat with w in windows
-                        repeat with t in tabs of w
-                            if (tty of t) is (item 1 of argv) then
-                                set miniaturized of w to false
+                    -- Terminal also lists windows without tabs (Settings, Inspector): they are skipped.
+                    repeat with i from 1 to (count windows)
+                        set w to window i
+                        set ts to {}
+                        try
+                            set ts to tabs of w
+                        end try
+                        repeat with t in ts
+                            set here to ""
+                            try
+                                set here to tty of t
+                            end try
+                            if here is (item 1 of argv) then
+                                try
+                                    set miniaturized of w to false
+                                end try
                                 set selected of t to true
                                 set index of w to 1
-                                set frontmost of w to true
+                                try
+                                    set frontmost of w to true
+                                end try
                                 return "found"
                             end if
                         end repeat
@@ -76,10 +90,23 @@ final class Terminals: ObservableObject {
             scripts.append(("com.googlecode.iterm2", """
             on run argv
                 tell application "iTerm2"
-                    repeat with w in windows
-                        repeat with t in tabs of w
-                            repeat with s in sessions of t
-                                if (tty of s) is (item 1 of argv) then
+                    repeat with i from 1 to (count windows)
+                        set w to window i
+                        set ts to {}
+                        try
+                            set ts to tabs of w
+                        end try
+                        repeat with t in ts
+                            set ss to {}
+                            try
+                                set ss to sessions of t
+                            end try
+                            repeat with s in ss
+                                set here to ""
+                                try
+                                    set here to tty of s
+                                end try
+                                if here is (item 1 of argv) then
                                     select w
                                     select t
                                     select s
