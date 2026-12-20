@@ -2,29 +2,48 @@ import AppKit
 import SwiftUI
 
 enum WidgetKind: String, Codable, CaseIterable, Identifiable {
-    case events, reminders, weather, nowPlaying, launcher, launcherWide, shortcuts, quote, dayProgress, screenTime,
-         quickActions, pomodoro, system, mirror, note, limits, empty
+    case events, reminders, weather, water, limits, dev, screenTime, system, nowPlaying, shelf, pomodoro, note,
+         launcher, shortcuts, quickActions, quote, mirror,
+         // Saved by earlier versions, which had four fixed slots: still read, no longer offered.
+         launcherWide, dayProgress, empty
     var id: String { rawValue }
+
+    /// The tiles offered in Customize.
+    static var catalog: [WidgetKind] { allCases.filter { ![.launcherWide, .dayProgress, .empty].contains($0) } }
 
     var title: String {
         switch self {
-        case .events: return L("Eventi", "Events")
-        case .reminders: return L("Promemoria", "Reminders")
+        case .events: return L("Calendario", "Calendar")
+        case .reminders: return L("Da fare", "To do")
         case .weather: return L("Meteo", "Weather")
-        case .nowPlaying: return L("In riproduzione", "Now playing")
-        case .launcher: return L("Lanciatore", "Launcher")
-        case .launcherWide: return L("Lanciatore (due slot)", "Launcher (two slots)")
-        case .shortcuts: return L("Comandi Rapidi", "Shortcuts")
-        case .quote: return L("Citazione", "Quote")
-        case .dayProgress: return L("Avanzamento giornata", "Day progress")
-        case .screenTime: return L("Tempo di utilizzo", "Screen time")
-        case .quickActions: return L("Azioni rapide", "Quick actions")
-        case .pomodoro: return "Pomodoro"
-        case .system: return L("Sistema", "System")
-        case .mirror: return L("Specchio", "Mirror")
-        case .note: return L("Nota rapida", "Quick note")
+        case .water: return L("Acqua", "Water")
         case .limits: return L("Limiti AI", "AI limits")
+        case .dev: return L("Sviluppo", "Develop")
+        case .screenTime: return L("Tempo schermo", "Screen time")
+        case .system: return L("Sistema", "System")
+        case .nowPlaying: return L("Musica", "Music")
+        case .shelf: return L("Scaffale", "Shelf")
+        case .pomodoro: return "Focus"
+        case .note: return L("Nota rapida", "Quick note")
+        case .launcher, .launcherWide: return L("Lanciatore", "Launcher")
+        case .shortcuts: return L("Comandi Rapidi", "Shortcuts")
+        case .quickActions: return L("Azioni rapide", "Quick actions")
+        case .quote: return L("Citazione", "Quote")
+        case .mirror: return L("Specchio", "Mirror")
+        case .dayProgress: return L("Avanzamento giornata", "Day progress")
         case .empty: return L("Vuoto", "Empty")
+        }
+    }
+
+    /// The small capitals at the top of the tile.
+    var label: String {
+        switch self {
+        case .screenTime: return L("SCHERMO", "SCREEN")
+        case .nowPlaying: return L("MUSICA", "MUSIC")
+        case .note: return L("NOTA", "NOTE")
+        case .shortcuts: return L("COMANDI", "SHORTCUTS")
+        case .quickActions: return L("AZIONI", "ACTIONS")
+        default: return title.uppercased()
         }
     }
 
@@ -33,24 +52,65 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .events: return "calendar"
         case .reminders: return "checklist"
         case .weather: return "cloud.sun"
+        case .water: return "drop.fill"
+        case .limits: return "gauge.medium"
+        case .dev: return "chevron.left.forwardslash.chevron.right"
+        case .screenTime: return "hourglass"
+        case .system: return "cpu"
         case .nowPlaying: return "music.note"
+        case .shelf: return "tray.and.arrow.down"
+        case .pomodoro: return "timer"
+        case .note: return "note.text"
         case .launcher, .launcherWide: return "square.grid.3x3.fill"
         case .shortcuts: return "square.stack.3d.up"
-        case .quote: return "quote.opening"
-        case .dayProgress: return "sun.max"
-        case .screenTime: return "hourglass"
         case .quickActions: return "switch.2"
-        case .pomodoro: return "timer"
-        case .system: return "cpu"
+        case .quote: return "quote.opening"
         case .mirror: return "person.crop.square"
-        case .note: return "note.text"
-        case .limits: return "gauge.medium"
+        case .dayProgress: return "sun.max"
         case .empty: return "square.dashed"
+        }
+    }
+
+    /// The colour of the tile: the colour of the section it comes from, where there is one.
+    var tint: Color {
+        switch self {
+        case .events: return Module.calendar.color
+        case .reminders: return Module.todo.color
+        case .weather: return .yellow
+        case .water: return .cyan
+        case .limits: return .orange
+        case .dev: return Module.dev.color
+        case .screenTime: return Module.screenTime.color
+        case .system: return Module.system.color
+        case .nowPlaying: return .pink
+        case .shelf: return Module.shelf.color
+        case .pomodoro: return .orange
+        case .note: return Module.notes.color
+        case .launcher, .launcherWide: return .blue
+        case .shortcuts: return .indigo
+        case .quickActions: return .cyan
+        case .quote: return .mint
+        case .mirror, .dayProgress, .empty: return .gray
+        }
+    }
+
+    /// The section the tile's arrow opens.
+    var module: Module? {
+        switch self {
+        case .events: return .calendar
+        case .reminders: return .todo
+        case .water: return .health
+        case .limits, .dev: return .dev
+        case .screenTime: return .screenTime
+        case .system: return .system
+        case .shelf: return .shelf
+        case .note: return .notes
+        default: return nil
         }
     }
 }
 
-/// A set of four widgets, chosen by hand or by time of day.
+/// A set of tiles, chosen by hand or by time of day.
 struct Profile: Codable, Identifiable {
     var id = UUID()
     var name: String
@@ -66,19 +126,47 @@ struct Profile: Codable, Identifiable {
 
 @MainActor
 final class Dashboard: ObservableObject {
+    static let minTiles = 3
+    static let maxTiles = 8
+    /// The first five are a new profile's tiles; the rest fill an old profile up to five.
+    static let defaults: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .events, .nowPlaying]
+
+    /// What Customize is changing: a tile, or the place of a new one.
+    enum Selection: Equatable { case tile(Int), add }
+
     @Published var profiles: [Profile] = [] { didSet { save() } }
     @Published var currentID = UUID() { didSet { UserDefaults.standard.set(currentID.uuidString, forKey: "dashboardProfile") } }
-    @Published var editing = false
+    @Published var editing = false { didSet { selection = nil } }
+    @Published var selection: Selection?
     private let file = supportFolder.appendingPathComponent("NotchDeck/dashboard.json")
     private var lastAutoHour = -1
 
     init() {
-        profiles = (try? JSONDecoder().decode([Profile].self, from: Data(contentsOf: file))) ?? [
-            Profile(name: L("Lavoro", "Work"), slots: [.weather, .limits, .dayProgress, .pomodoro], auto: true, from: 9, to: 18),
-            Profile(name: L("Personale", "Personal"), slots: [.nowPlaying, .weather, .launcherWide, .empty]),
+        let saved = try? JSONDecoder().decode([Profile].self, from: Data(contentsOf: file))
+        var loaded = saved ?? [
+            Profile(name: L("Lavoro", "Work"), slots: [.weather, .reminders, .water, .limits, .dev], auto: true, from: 9, to: 18),
+            Profile(name: L("Personale", "Personal"), slots: [.weather, .nowPlaying, .events, .water, .launcher]),
         ]
+        // Profiles from the four-slot dashboard become five tiles or more, once.
+        let migrate = saved != nil && !UserDefaults.standard.bool(forKey: "dashboardTiles")
+        if migrate { loaded = loaded.map(Self.migrated) }
+        UserDefaults.standard.set(true, forKey: "dashboardTiles")
+        profiles = loaded
         currentID = UserDefaults.standard.string(forKey: "dashboardProfile").flatMap(UUID.init) ?? profiles[0].id
         if !profiles.contains(where: { $0.id == currentID }) { currentID = profiles[0].id }
+        if migrate { save() }
+    }
+
+    private static func migrated(_ profile: Profile) -> Profile {
+        var copy = profile
+        var slots: [WidgetKind] = []
+        for kind in profile.slots {
+            let tile = kind == .launcherWide ? WidgetKind.launcher : kind
+            if tile != .empty, tile != .dayProgress, !slots.contains(tile) { slots.append(tile) }
+        }
+        for kind in defaults where slots.count < 5 && !slots.contains(kind) { slots.append(kind) }
+        copy.slots = Array(slots.prefix(maxTiles))
+        return copy
     }
 
     var current: Profile {
@@ -95,8 +183,7 @@ final class Dashboard: ObservableObject {
     }
 
     func addProfile() {
-        let profile = Profile(name: L("Profilo \(profiles.count + 1)", "Profile \(profiles.count + 1)"),
-                              slots: [.events, .weather, .quickActions, .pomodoro])
+        let profile = Profile(name: L("Profilo \(profiles.count + 1)", "Profile \(profiles.count + 1)"), slots: Array(Self.defaults.prefix(5)))
         profiles.append(profile)
         currentID = profile.id
     }
@@ -107,7 +194,37 @@ final class Dashboard: ObservableObject {
         currentID = profiles[0].id
     }
 
-    func set(_ slot: Int, _ kind: WidgetKind) { current.slots[slot] = kind }
+    /// The tile being changed in Customize.
+    var selectedKind: WidgetKind? {
+        guard case .tile(let index)? = selection, current.slots.indices.contains(index) else { return nil }
+        return current.slots[index]
+    }
+
+    var canRemove: Bool { selectedKind != nil && current.slots.count > Self.minTiles }
+
+    /// Puts the tile chosen in the catalogue in the selected place; one already shown swaps places with it.
+    func choose(_ kind: WidgetKind) {
+        var slots = current.slots
+        switch selection {
+        case .add?:
+            guard !slots.contains(kind), slots.count < Self.maxTiles else { return }
+            slots.append(kind)
+            current.slots = slots
+            selection = .tile(slots.count - 1)
+        case .tile(let index)?:
+            guard slots.indices.contains(index) else { return }
+            if let other = slots.firstIndex(of: kind) { slots.swapAt(index, other) } else { slots[index] = kind }
+            current.slots = slots
+        case nil:
+            break
+        }
+    }
+
+    func removeSelected() {
+        guard canRemove, case .tile(let index)? = selection else { return }
+        current.slots.remove(at: index)
+        selection = nil
+    }
 
     /// Apps, folders or documents, chosen in a file panel.
     func addToLauncher() {
@@ -126,287 +243,823 @@ final class Dashboard: ObservableObject {
     }
 }
 
-/// The first module: four widget slots from the current profile.
+/// The first module: what is happening now, the day on a line, the tiles of the current profile and a few suggestions.
 struct DashboardView: View {
+    @ObservedObject var model: Model
+    @ObservedObject var dashboard: Dashboard
+    @ObservedObject var settings: Settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ContextBanner(agenda: model.agenda, health: model.health)
+            DayTimeline(agenda: model.agenda, settings: settings)
+            header
+            TileGrid(model: model, dashboard: dashboard, settings: settings)
+            if dashboard.editing {
+                Catalog(dashboard: dashboard)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else {
+                Suggestions(model: model, agenda: model.agenda, health: model.health, system: model.system,
+                            shelf: model.shelf, settings: settings)
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.35), value: dashboard.editing)
+        .animation(reduceMotion ? nil : .spring(duration: 0.35), value: dashboard.current.slots)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            SectionLabel(L("IN EVIDENZA", "AT A GLANCE"))
+            Menu {
+                ForEach(dashboard.profiles) { profile in
+                    Button { dashboard.currentID = profile.id } label: {
+                        if profile.id == dashboard.currentID { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
+                    }
+                }
+                Divider()
+                Button(L("Nuovo profilo", "New profile")) { dashboard.addProfile() }
+                if dashboard.profiles.count > 1 { Button(L("Elimina questo profilo", "Delete this profile")) { dashboard.deleteCurrent() } }
+            } label: {
+                Label(dashboard.current.name, systemImage: "briefcase").font(.system(size: 11, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .tint(Module.today.color)
+            .padding(.horizontal, 8).padding(.vertical, 3).background(Module.today.color.opacity(0.18), in: Capsule())
+            Spacer(minLength: 4)
+            Button { dashboard.editing.toggle() } label: {
+                Label(dashboard.editing ? L("Fine", "Done") : L("Personalizza", "Customize"),
+                      systemImage: dashboard.editing ? "checkmark" : "pencil")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(dashboard.editing ? Color.white : Color.primary)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(dashboard.editing ? Color.blue : Color.white.opacity(0.08), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .help(dashboard.editing ? L("Fine", "Done") : L("Scegli le tile", "Choose the tiles"))
+        }
+    }
+}
+
+/// The row at the top: a meeting about to start, a Health reminder waiting, the next meeting, or the day.
+private struct ContextBanner: View {
+    @ObservedObject var agenda: Agenda
+    @ObservedObject var health: Health
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            banner(context.date)
+        }
+    }
+
+    @ViewBuilder private func banner(_ now: Date) -> some View {
+        if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(now) < 15 * 60 {
+            let left = start.timeIntervalSince(now)
+            BannerSlot(key: next.id + (left <= 0 ? "now" : "")) {
+                BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300,
+                           title: left <= 0 ? L("Adesso: ", "Now: ") + next.title : "\(countdown(to: start).capitalizedFirst) · \(next.title)",
+                           detail: "\(timeText(start))–\(next.end.map(timeText) ?? "")" + (next.location.isEmpty ? "" : " · \(next.location)")) {
+                    if let link = next.link { Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) } }
+                }
+            }
+        } else if let nudge = health.signal {
+            BannerSlot(key: "nudge-" + nudge.rawValue) {
+                BannerCard(icon: nudge.icon, color: Module.health.color, pulse: true, title: nudge.title, detail: nudge.detail) {
+                    Chip(title: L("Fatto", "Done"), color: Module.health.color.opacity(0.5)) { health.complete(nudge) }
+                    Chip(title: L("Dopo", "Later")) { health.later(nudge) }
+                }
+            }
+        } else if let next = agenda.meetings.first, let start = next.start {
+            BannerSlot(key: "next-" + next.id) {
+                BannerCard(icon: "calendar", color: Module.calendar.color, title: "\(timeText(start)) · \(next.title)",
+                           detail: countdown(to: start).capitalizedFirst + (next.location.isEmpty ? "" : " · \(next.location)")) {
+                    EmptyView()
+                }
+            }
+        } else {
+            BannerSlot(key: "day") {
+                BannerCard(icon: "sun.max", color: Module.today.color, title: greeting(now),
+                           detail: now.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalizedFirst
+                               + " · " + L("nessun altro evento oggi", "nothing else today")) {
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private func greeting(_ now: Date) -> String {
+        let hour = Calendar.current.component(.hour, from: now)
+        if hour < 12 { return L("Buongiorno", "Good morning") }
+        if hour < 18 { return L("Buon pomeriggio", "Good afternoon") }
+        return L("Buonasera", "Good evening")
+    }
+}
+
+/// Today's workday on one line: the time gone, the events in their colours and a marker for now.
+private struct DayTimeline: View {
+    @ObservedObject var agenda: Agenda
+    @ObservedObject var settings: Settings
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let calendar = Calendar.current
+            let from = min(settings.workStart, 23)
+            let to = min(max(settings.workEnd, from + 1), 24)
+            let start = calendar.startOfDay(for: context.date).addingTimeInterval(Double(from) * 3600)
+            let total = Double(to - from) * 3600
+            let items = agenda.events.filter { item in !item.allDay && item.start.map { calendar.isDateInToday($0) } == true }
+            let hours = Array(stride(from: from, through: to, by: to - from > 8 ? 2 : 1))
+            GeometryReader { space in
+                let width = space.size.width
+                let x: (Date) -> CGFloat = { date in CGFloat(min(max(date.timeIntervalSince(start) / total, 0), 1)) * width }
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)).frame(width: width, height: 30)
+                    RoundedRectangle(cornerRadius: 9).fill(Module.day.color.opacity(0.22)).frame(width: x(context.date), height: 30)
+                    ForEach(items) { item in
+                        let left = x(item.start ?? start)
+                        let right = x(item.end ?? item.start ?? start)
+                        if right - left > 3 {
+                            Text(item.title).font(.system(size: 10, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                                .padding(.horizontal, 5)
+                                .frame(width: right - left - 2, height: 22, alignment: .leading)
+                                .background(item.color.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+                                .offset(x: left + 1, y: 4)
+                                .help("\(timeText(item.start ?? start))–\(timeText(item.end ?? start)) · \(item.title)")
+                        }
+                    }
+                    if context.date > start && context.date < start.addingTimeInterval(total) {
+                        Capsule().fill(Color.white).frame(width: 2, height: 36).offset(x: x(context.date) - 1, y: -3)
+                    }
+                    ForEach(hours, id: \.self) { hour in
+                        Text("\(hour)").font(.system(size: 10)).foregroundStyle(.secondary)
+                            .position(x: min(max(width * CGFloat(hour - from) / CGFloat(to - from), 6), width - 6), y: 40)
+                    }
+                }
+            }
+            .frame(height: 46)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L("Giornata: \(items.count) eventi oggi", "Day: \(items.count) events today"))
+        }
+    }
+}
+
+/// One row of tiles up to five, two rows from six to eight.
+private struct TileGrid: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
 
     var body: some View {
         let slots = dashboard.current.slots
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Dashboard").font(.system(size: 16, weight: .bold))
-                Menu {
-                    ForEach(dashboard.profiles) { profile in
-                        Button { dashboard.currentID = profile.id } label: {
-                            if profile.id == dashboard.currentID { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
-                        }
-                    }
-                    Divider()
-                    Button(L("Nuovo profilo", "New profile")) { dashboard.addProfile() }
-                    if dashboard.profiles.count > 1 { Button(L("Elimina questo profilo", "Delete this profile")) { dashboard.deleteCurrent() } }
-                } label: {
-                    Label(dashboard.current.name, systemImage: "briefcase").font(.system(size: 12, weight: .semibold))
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                .tint(Module.today.color)
-                .padding(.horizontal, 8).padding(.vertical, 4).background(Module.today.color.opacity(0.18), in: Capsule())
-                Spacer()
-                IconButton(symbol: dashboard.editing ? "checkmark" : "square.and.pencil",
-                           help: dashboard.editing ? L("Fine", "Done") : L("Scegli i widget", "Choose widgets"),
-                           active: dashboard.editing) { dashboard.editing.toggle() }
+        let adding = dashboard.editing && slots.count < Dashboard.maxTiles
+        let count = slots.count + (adding ? 1 : 0)
+        let twoRows = count > 5
+        let columns = twoRows ? (count + 1) / 2 : max(count, 1)
+        let height: CGFloat = twoRows ? 118 : 136
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+            ForEach(Array(slots.enumerated()), id: \.element) { index, kind in
+                TileCard(kind: kind, index: index, compact: twoRows, model: model, dashboard: dashboard, settings: settings)
+                    .frame(height: height)
+                    .arrive(index)
             }
-            MeetingBanner(agenda: model.agenda)
-            ForEach(0..<2, id: \.self) { row in
-                HStack(spacing: 8) {
-                    if slots[row * 2] == .launcherWide {
-                        slot(row * 2)
-                    } else {
-                        slot(row * 2)
-                        slot(row * 2 + 1)
-                    }
-                }
-                .frame(maxHeight: .infinity)
-            }
+            if adding { AddTile(dashboard: dashboard).frame(height: height) }
         }
-        .frame(height: 300, alignment: .top)
-    }
-
-    @ViewBuilder
-    private func slot(_ index: Int) -> some View {
-        let kind = dashboard.current.slots[index]
-        VStack(alignment: .leading, spacing: 6) {
-            if dashboard.editing {
-                Picker("", selection: Binding(get: { kind }, set: { dashboard.set(index, $0) })) {
-                    ForEach(WidgetKind.allCases.filter { $0 != .launcherWide || index % 2 == 0 }) { item in
-                        Label(item.title, systemImage: item.icon).tag(item)
-                    }
-                }
-                .labelsHidden()
-                .accessibilityLabel(L("Widget dello slot \(index + 1)", "Widget for slot \(index + 1)"))
-            } else if !settings.hideWidgetHeaders && kind != .empty {
-                HStack(spacing: 6) {
-                    Image(systemName: kind.icon).font(.system(size: 10, weight: .bold)).foregroundStyle(kind.tint)
-                        .frame(width: 20, height: 20)
-                        .background(kind.tint.opacity(0.2), in: RoundedRectangle(cornerRadius: 6))
-                    Text(kind == .launcherWide ? WidgetKind.launcher.title : kind.title)
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                }
-            }
-            WidgetView(kind: kind, model: model, dashboard: dashboard)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .opacity(dashboard.editing ? 0.4 : 1)
-                .allowsHitTesting(!dashboard.editing)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(WidgetCard(empty: kind == .empty && !dashboard.editing))
-        .arrive(index)
     }
 }
 
-/// A widget's card: lifts a little under the pointer, like the tiles of the other modules.
-private struct WidgetCard: ViewModifier {
-    let empty: Bool
+/// A tile: its name and an arrow to its section, then its content. In Customize it wobbles and can be picked.
+private struct TileCard: View {
+    let kind: WidgetKind
+    let index: Int
+    let compact: Bool
+    @ObservedObject var model: Model
+    @ObservedObject var dashboard: Dashboard
+    @ObservedObject var settings: Settings
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func body(content: Content) -> some View {
-        content
-            .background(empty ? Color.clear : Color.white.opacity(hovering ? 0.11 : 0.08), in: RoundedRectangle(cornerRadius: 16))
-            .offset(y: hovering && !empty && !reduceMotion ? -1 : 0)
-            .animation(.spring(duration: 0.25), value: hovering)
-            .onHover { hovering = $0 }
+    private var selected: Bool { dashboard.editing && dashboard.selection == .tile(index) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if !settings.hideWidgetHeaders {
+                HStack(spacing: 4) {
+                    Text(kind.label).font(.system(size: 10, weight: .bold)).tracking(0.5).foregroundStyle(kind.tint).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let module = kind.module, settings.isOn(module), !dashboard.editing {
+                        Button { model.module = module } label: {
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                                .frame(width: 16, height: 14).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("Apri \(module.title)", "Open \(module.title)"))
+                        .accessibilityLabel(L("Apri \(module.title)", "Open \(module.title)"))
+                    }
+                }
+            }
+            TileContent(kind: kind, compact: compact, model: model, dashboard: dashboard)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .allowsHitTesting(!dashboard.editing)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(kind.tint.opacity(hovering && !dashboard.editing ? 0.2 : 0.13), in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? Color.blue : Color.clear, lineWidth: 2) }
+        .overlay(alignment: .topTrailing) {
+            if dashboard.editing {
+                Image(systemName: selected ? "checkmark" : "arrow.left.arrow.right")
+                    .font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(selected ? Color.blue : Color(white: 0.28), in: Circle())
+                    .offset(x: 5, y: -5)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .onTapGesture { if dashboard.editing { dashboard.selection = .tile(index) } }
+        .modifier(Wobble(active: dashboard.editing && !selected && !reduceMotion, seed: index))
+        .offset(y: hovering && !dashboard.editing && !reduceMotion ? -1 : 0)
+        .animation(.spring(duration: 0.25), value: hovering)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(dashboard.editing ? .isButton : [])
+        .accessibilityHint(dashboard.editing ? L("Scegli questa tile da cambiare", "Pick this tile to change it") : "")
     }
 }
 
-/// The next meeting, over the widgets, only when it is close: from fifteen minutes before until it ends.
-private struct MeetingBanner: View {
-    @ObservedObject var agenda: Agenda
+/// The small rocking of the tiles while they can be changed.
+private struct Wobble: ViewModifier {
+    let active: Bool
+    let seed: Int
+    @State private var tilt = false
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(active ? (tilt ? 0.8 : -0.8) : 0))
+            .onAppear { if active { start() } }
+            .onChange(of: active) { _, on in
+                if on {
+                    start()
+                } else {
+                    var still = Transaction(animation: nil)
+                    still.disablesAnimations = true
+                    withTransaction(still) { tilt = false }
+                }
+            }
+    }
+
+    private func start() {
+        tilt = false
+        withAnimation(.easeInOut(duration: 0.15).repeatForever(autoreverses: true).delay(Double(seed % 4) * 0.04)) { tilt = true }
+    }
+}
+
+/// The empty place for one more tile, in Customize.
+private struct AddTile: View {
+    @ObservedObject var dashboard: Dashboard
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(context.date) < 15 * 60 {
-                let left = start.timeIntervalSince(context.date)
-                BannerSlot(key: next.id + (left <= 0 ? "now" : "")) {
-                    BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300,
-                               title: left <= 0 ? L("Adesso: ", "Now: ") + next.title : "\(countdown(to: start).capitalizedFirst): \(next.title)",
-                               detail: "\(timeText(start))–\(next.end.map(timeText) ?? "")" + (next.location.isEmpty ? "" : " · \(next.location)")) {
-                        if let link = next.link { Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) } }
+        let on = dashboard.selection == .add
+        Button { dashboard.selection = .add } label: {
+            VStack(spacing: 6) {
+                Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
+                Text(L("Aggiungi", "Add")).font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(on ? Color.blue : Color.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(on ? Color.blue : Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(L("Aggiungi una tile", "Add a tile"))
+    }
+}
+
+/// Every tile, in Customize: picking one puts it in the selected place.
+private struct Catalog: View {
+    @ObservedObject var dashboard: Dashboard
+
+    var body: some View {
+        let slots = dashboard.current.slots
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(hint).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(L("\(slots.count) di \(Dashboard.maxTiles)", "\(slots.count) of \(Dashboard.maxTiles)"))
+                    .font(.system(size: 11, weight: .bold)).monospacedDigit()
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                if dashboard.canRemove {
+                    Button { dashboard.removeSelected() } label: {
+                        Text(L("Rimuovi tile", "Remove tile")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.red)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.red.opacity(0.15), in: Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
-                .frame(height: 46)
-                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
+                ForEach(WidgetKind.catalog) { kind in
+                    let shown = slots.contains(kind)
+                    Button { dashboard.choose(kind) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: kind.icon).font(.system(size: 10, weight: .bold)).foregroundStyle(kind.tint).frame(width: 14)
+                            Text(kind.title).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(PressStyle())
+                    .opacity(shown ? 0.4 : 1)
+                    .disabled(dashboard.selection == nil || (dashboard.selection == .add && shown))
+                    .help(shown ? L("\(kind.title): già tra le tile", "\(kind.title): already shown") : kind.title)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
+    }
+
+    private var hint: String {
+        if dashboard.selection == .add { return L("Scegli la tile da aggiungere", "Choose the tile to add") }
+        if let kind = dashboard.selectedKind {
+            return L("Sostituisci «\(kind.title)» con… (quelle già mostrate si scambiano)",
+                     "Replace “\(kind.title)” with… (tiles already shown swap places)")
+        }
+        return L("Tocca una tile da cambiare, oppure Aggiungi", "Tap a tile to change it, or Add")
+    }
+}
+
+/// A few things worth doing now, each with its button.
+private struct Suggestions: View {
+    @ObservedObject var model: Model
+    @ObservedObject var agenda: Agenda
+    @ObservedObject var health: Health
+    @ObservedObject var system: SystemStats
+    @ObservedObject var shelf: Shelf
+    @ObservedObject var settings: Settings
+
+    private struct Hint: Identifiable {
+        let id: String
+        let color: Color
+        let text: String
+        let action: String
+        let run: () -> Void
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let list = hints(context.date)
+            if !list.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(list) { hint in
+                        Button(action: hint.run) {
+                            HStack(spacing: 7) {
+                                Circle().fill(hint.color).frame(width: 7, height: 7)
+                                Text(hint.text).foregroundStyle(.primary)
+                                Text(hint.action).fontWeight(.bold).foregroundStyle(hint.color)
+                            }
+                            .font(.system(size: 12)).lineLimit(1)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.white.opacity(0.06), in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
-}
 
-extension WidgetKind {
-    /// The colour of the widget's icon: the colour of the module it comes from, where there is one.
-    var tint: Color {
-        switch self {
-        case .events: return Module.calendar.color
-        case .reminders: return Module.todo.color
-        case .weather: return .yellow
-        case .nowPlaying: return .pink
-        case .launcher, .launcherWide: return .blue
-        case .shortcuts: return .indigo
-        case .quote: return .mint
-        case .dayProgress: return Module.day.color
-        case .screenTime: return Module.screenTime.color
-        case .quickActions: return .cyan
-        case .pomodoro: return .orange
-        case .system: return Module.system.color
-        case .mirror: return .gray
-        case .note: return Module.notes.color
-        case .limits: return .orange
-        case .empty: return .clear
+    private func hints(_ now: Date) -> [Hint] {
+        var list: [Hint] = []
+        let overdue = agenda.reminders.filter(\.overdue).count
+        if overdue > 0, settings.isOn(.todo) {
+            list.append(Hint(id: "todo", color: Module.todo.color,
+                             text: overdue == 1 ? L("1 promemoria scaduto", "1 overdue reminder") : L("\(overdue) promemoria scaduti", "\(overdue) overdue reminders"),
+                             action: L("Rivedi", "Review")) { model.module = .todo })
         }
+        let sitting = now.timeIntervalSince(health.lastBreak)
+        if settings.isOn(.health), health.activity == nil, sitting >= 3600 {
+            list.append(Hint(id: "break", color: Module.health.color,
+                             text: L("Senza pausa da \(durationText(sitting))", "No break for \(durationText(sitting))"),
+                             action: L("Muoviti", "Move")) { health.start(.move) })
+        }
+        if settings.isOn(.system), system.disk >= 85 {
+            list.append(Hint(id: "disk", color: Module.system.color,
+                             text: L("Disco al \(Int(system.disk))%", "Disk at \(Int(system.disk))%"),
+                             action: L("Libera", "Free up")) { model.module = .system })
+        }
+        if settings.isOn(.shelf), !shelf.files.isEmpty {
+            let count = shelf.files.count
+            list.append(Hint(id: "shelf", color: Module.shelf.color,
+                             text: count == 1 ? L("1 file sullo scaffale", "1 file on the shelf") : L("\(count) file sullo scaffale", "\(count) files on the shelf"),
+                             action: L("Apri", "Open")) { model.module = .shelf })
+        }
+        return Array(list.prefix(3))
     }
 }
 
-/// The content of one widget.
-struct WidgetView: View {
+/// The content of one tile. `compact` when the tiles are on two rows, so a little lower.
+private struct TileContent: View {
     let kind: WidgetKind
+    let compact: Bool
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
 
     var body: some View {
         switch kind {
-        case .events: EventsWidget(agenda: model.agenda)
-        case .reminders: RemindersWidget(agenda: model.agenda, tasks: model.tasks)
-        case .weather: WeatherWidget(weather: model.weather, settings: model.settings)
-        case .nowPlaying: NowPlayingWidget(media: model.media)
-        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard, perRow: kind == .launcherWide ? 10 : 6)
+        case .events: EventsTile(agenda: model.agenda, compact: compact)
+        case .reminders: TodoTile(agenda: model.agenda, tasks: model.tasks, compact: compact)
+        case .weather: WeatherTile(weather: model.weather)
+        case .water: WaterTile(health: model.health, settings: model.settings)
+        case .limits: LimitsTile(limits: model.limits)
+        case .dev: DevTile(vpn: model.vpn, hosts: model.hosts, terminals: model.terminals, compact: compact)
+        case .screenTime: ScreenTimeTile(screenTime: model.screenTime, compact: compact)
+        case .system: SystemTile(system: model.system)
+        case .nowPlaying: MusicTile(media: model.media, compact: compact)
+        case .shelf: ShelfTile(shelf: model.shelf)
+        case .pomodoro: FocusTile(focus: model.focus)
+        case .note: NoteTile(model: model)
+        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard)
         case .shortcuts: ShortcutsWidget(dashboard: dashboard)
+        case .quickActions: QuickActionsWidget(actions: model.quickActions).scaleEffect(0.8, anchor: .topLeading)
         case .quote: QuoteWidget()
-        case .dayProgress: WorkdayWidget(agenda: model.agenda, settings: model.settings)
-        case .screenTime: ScreenTimeWidget(screenTime: model.screenTime)
-        case .quickActions: QuickActionsWidget(actions: model.quickActions)
-        case .pomodoro: PomodoroWidget(focus: model.focus)
-        case .system: SystemWidget(system: model.system)
         case .mirror: MirrorView().clipShape(RoundedRectangle(cornerRadius: 10))
-        case .note: NoteWidget(model: model)
-        case .limits: LimitsWidget(limits: model.limits)
-        case .empty: Color.clear
+        case .dayProgress, .empty: Color.clear
         }
     }
 }
 
-private struct EventsWidget: View {
-    @ObservedObject var agenda: Agenda
+/// The large figure of a tile.
+private struct Figure: View {
+    let text: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if agenda.meetings.isEmpty { Muted(L("Nient'altro oggi", "Nothing else today")) }
-            ForEach(agenda.meetings.prefix(2)) { item in
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Muted("\(timeText(item.start ?? Date())) – \(timeText(item.end ?? Date())) · \(countdown(to: item.start ?? Date()))")
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if let link = item.link {
-                        IconButton(symbol: "video.fill", help: L("Entra", "Join")) { NSWorkspace.shared.open(link) }
-                    }
+        Text(text).font(.system(size: 24, weight: .heavy)).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.6)
+    }
+}
+
+private struct Small: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+}
+
+private struct DotRow: View {
+    let color: Color
+    let text: String
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+        }
+    }
+}
+
+private struct MiniBar: View {
+    let label: String
+    let percent: Double?
+    let color: Color
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack {
+                Text(label)
+                Spacer(minLength: 2)
+                Text(percent.map { "\(Int($0.rounded()))%" } ?? "–").monospacedDigit()
+            }
+            .font(.system(size: 10)).foregroundStyle(.secondary)
+            GeometryReader { space in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(color).frame(width: space.size.width * min(max(percent ?? 0, 0), 100) / 100)
                 }
+            }
+            .frame(height: 5)
+        }
+    }
+}
+
+private struct EventsTile: View {
+    @ObservedObject var agenda: Agenda
+    let compact: Bool
+    var body: some View {
+        let left = agenda.meetings
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Figure(text: "\(left.count)")
+                Small(L("oggi", "today"))
+            }
+            Spacer(minLength: 0)
+            if left.isEmpty { Small(L("Nient'altro oggi", "Nothing else today")) }
+            ForEach(left.prefix(compact ? 2 : 3)) { item in
+                DotRow(color: item.color, text: "\(timeText(item.start ?? Date())) \(item.title)")
             }
         }
     }
 }
 
-private struct RemindersWidget: View {
+private struct TodoTile: View {
     @ObservedObject var agenda: Agenda
     let tasks: Tasks
+    let compact: Bool
     var body: some View {
         let open = agenda.reminders.filter { !$0.done }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
-        VStack(alignment: .leading, spacing: 6) {
-            if open.isEmpty { Muted(L("Nessun promemoria", "No reminders")) }
-            ForEach(open.prefix(2)) { item in
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        if let start = item.start { Muted(dayText(start)).foregroundStyle(item.overdue ? .red : .secondary) }
+        let overdue = open.filter(\.overdue).count
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Figure(text: "\(overdue > 0 ? overdue : open.count)")
+                Text(overdue > 0 ? L("in ritardo", "overdue") : L("aperti", "open"))
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(overdue > 0 ? Color.orange : Color.secondary)
+            }
+            Spacer(minLength: 0)
+            if open.isEmpty { Small(L("Tutto fatto", "All done")) }
+            ForEach(open.prefix(compact ? 2 : 3)) { item in
+                Button { tasks.toggle(item) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "circle").font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(item.overdue ? Color.red : Color.orange)
+                        Text(item.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                     }
-                    Spacer(minLength: 4)
-                    Button { tasks.toggle(item) } label: { Image(systemName: "circle").font(.system(size: 16)) }
-                        .buttonStyle(.plain).accessibilityLabel(L("Completa", "Complete"))
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(L("Completa", "Complete"))
             }
         }
     }
 }
 
-private struct WeatherWidget: View {
+private struct WeatherTile: View {
     @ObservedObject var weather: Weather
-    @ObservedObject var settings: Settings
     var body: some View {
         if let now = weather.now {
-            HStack(spacing: 10) {
-                Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 30))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(Int(now.temperature.rounded()))°").font(.system(size: 26, weight: .bold))
-                    Text(weather.place).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Muted(now.text)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .top, spacing: 4) {
+                    Figure(text: "\(Int(now.temperature.rounded()))°")
+                    Spacer(minLength: 0)
+                    Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 22))
                 }
-                Spacer(minLength: 4)
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("\(Int(now.wind)) km/h", systemImage: "wind")
-                    Label("\(now.humidity)%", systemImage: "humidity")
-                    Label("\(Int(now.high.rounded()))° / \(Int(now.low.rounded()))°", systemImage: "thermometer.medium")
+                Small(now.text)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Label("\(Int(now.high.rounded()))°", systemImage: "arrow.up")
+                    Label("\(Int(now.low.rounded()))°", systemImage: "arrow.down")
                 }
-                .font(.system(size: 11))
+                .font(.system(size: 11, weight: .semibold))
+                Text(weather.place).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
             }
         } else {
-            Muted(weather.problem ?? L("Caricamento…", "Loading…"))
+            Small(weather.problem ?? L("Caricamento…", "Loading…"))
         }
     }
 }
 
-private struct NowPlayingWidget: View {
+private struct WaterTile: View {
+    @ObservedObject var health: Health
+    @ObservedObject var settings: Settings
+    var body: some View {
+        let done = health.today.water
+        let goal = max(settings.waterGoal, 1)
+        let drops = min(goal, 8)
+        let full = goal <= 8 ? done : Int(Double(done) / Double(goal) * 8)
+        VStack(alignment: .leading, spacing: 4) {
+            Figure(text: "\(done)/\(goal)")
+            Spacer(minLength: 0)
+            Button { health.water(1) } label: {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 3) {
+                    ForEach(0..<drops, id: \.self) { index in
+                        Image(systemName: "drop.fill").font(.system(size: 13))
+                            .foregroundStyle(Color.cyan.opacity(index < full ? 1 : 0.25))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .help(L("+1 bicchiere", "+1 glass"))
+            .accessibilityLabel(L("Aggiungi un bicchiere d'acqua", "Add a glass of water"))
+            .contextMenu { Button(L("Togli un bicchiere", "Remove a glass")) { health.water(-1) } }
+        }
+    }
+}
+
+private struct LimitsTile: View {
+    @ObservedObject var limits: Limits
+    var body: some View {
+        let claude = limits.claude.limits.first
+        let codex = limits.codex.limits.first
+        let top = [claude?.percent, codex?.percent].compactMap { $0 }.max()
+        VStack(alignment: .leading, spacing: 4) {
+            Figure(text: top.map { "\(Int($0.rounded()))%" } ?? "–")
+            Spacer(minLength: 0)
+            MiniBar(label: "Claude", percent: claude?.percent, color: tint(claude))
+            MiniBar(label: "Codex", percent: codex?.percent, color: tint(codex))
+        }
+    }
+
+    private func tint(_ limit: Limit?) -> Color {
+        guard let limit else { return .orange }
+        return limit.percent >= 90 ? .red : .orange
+    }
+}
+
+private struct DevTile: View {
+    @ObservedObject var vpn: VPN
+    @ObservedObject var hosts: Hosts
+    @ObservedObject var terminals: Terminals
+    let compact: Bool
+
+    private struct Row: Identifiable {
+        let id: String
+        let color: Color
+        let text: String
+    }
+
+    private var rows: [Row] {
+        var rows: [Row] = []
+        for connection in vpn.connections where connection.state != .off {
+            rows.append(Row(id: "vpn-" + connection.id, color: connection.state == .on ? Module.dev.color : .orange, text: connection.name))
+        }
+        for profile in hosts.profiles where profile.active {
+            rows.append(Row(id: "hosts-" + profile.id, color: .orange, text: "Hosts: \(profile.name)"))
+        }
+        for session in terminals.sessions where session.busy {
+            rows.append(Row(id: "tty-" + session.id, color: .gray, text: session.command))
+        }
+        return rows
+    }
+
+    var body: some View {
+        let rows = self.rows
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Figure(text: "\(rows.count)")
+                Small(L("attivi", "active"))
+            }
+            Spacer(minLength: 0)
+            if rows.isEmpty { Small(L("Nessuna VPN, profilo o comando attivo", "No VPN, profile or command running")) }
+            ForEach(rows.prefix(compact ? 2 : 3)) { row in DotRow(color: row.color, text: row.text) }
+        }
+    }
+}
+
+private struct ScreenTimeTile: View {
+    @ObservedObject var screenTime: ScreenTime
+    let compact: Bool
+    var body: some View {
+        let apps = screenTime.topApps
+        let most = max(apps.first?.seconds ?? 1, 1)
+        let height: CGFloat = compact ? 34 : 46
+        VStack(alignment: .leading, spacing: 4) {
+            Figure(text: short(screenTime.total))
+            Spacer(minLength: 0)
+            if apps.isEmpty {
+                Small(L("Ancora niente oggi", "Nothing yet today"))
+            } else {
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(apps, id: \.bundle) { app in
+                        RoundedRectangle(cornerRadius: 3).fill(screenTime.category(app.bundle).color)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(4, height * app.seconds / most))
+                            .help("\(screenTime.name(app.bundle)) · \(durationText(app.seconds))")
+                    }
+                }
+                .frame(height: height, alignment: .bottom)
+            }
+        }
+    }
+
+    private func short(_ seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)′"
+    }
+}
+
+private struct SystemTile: View {
+    @ObservedObject var system: SystemStats
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Figure(text: "\(Int(system.cpu))%")
+                Small("CPU")
+            }
+            Spacer(minLength: 0)
+            MiniBar(label: "RAM", percent: system.ram, color: Module.system.color)
+            MiniBar(label: L("Disco", "Disk"), percent: system.disk, color: system.disk >= 90 ? .red : Module.system.color)
+        }
+    }
+}
+
+private struct MusicTile: View {
     @ObservedObject var media: Media
+    let compact: Bool
     var body: some View {
         if let track = media.track {
-            HStack(spacing: 10) {
-                Group {
-                    if let art = track.artwork {
-                        AsyncImage(url: art) { $0.resizable() } placeholder: { Color.white.opacity(0.1) }
-                    } else if let icon = media.icon {
-                        Image(nsImage: icon).resizable()
+            VStack(alignment: .leading, spacing: 2) {
+                if !compact {
+                    Group {
+                        if let art = track.artwork {
+                            AsyncImage(url: art) { $0.resizable() } placeholder: { Color.white.opacity(0.1) }
+                        } else if let icon = media.icon {
+                            Image(nsImage: icon).resizable()
+                        }
                     }
+                    .frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 7))
                 }
-                .frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Muted(track.artist).lineLimit(1)
-                    HStack(spacing: 14) {
-                        Button { media.command(.previous) } label: { Image(systemName: "backward.fill") }
-                            .accessibilityLabel(L("Precedente", "Previous"))
-                        Button { media.command(.toggle) } label: { Image(systemName: track.playing ? "pause.fill" : "play.fill") }
-                            .accessibilityLabel(track.playing ? L("Pausa", "Pause") : L("Riproduci", "Play"))
-                        Button { media.command(.next) } label: { Image(systemName: "forward.fill") }
-                            .accessibilityLabel(L("Successivo", "Next"))
-                    }
-                    .buttonStyle(.plain).font(.system(size: 14)).padding(.top, 2)
+                Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(track.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                HStack(spacing: 14) {
+                    Button { media.command(.previous) } label: { Image(systemName: "backward.fill") }
+                        .accessibilityLabel(L("Precedente", "Previous"))
+                    Button { media.command(.toggle) } label: { Image(systemName: track.playing ? "pause.fill" : "play.fill") }
+                        .accessibilityLabel(track.playing ? L("Pausa", "Pause") : L("Riproduci", "Play"))
+                    Button { media.command(.next) } label: { Image(systemName: "forward.fill") }
+                        .accessibilityLabel(L("Successivo", "Next"))
                 }
+                .buttonStyle(.plain).font(.system(size: 13))
             }
         } else {
-            Muted(L("Niente in riproduzione in Musica, Spotify o VLC", "Nothing playing in Music, Spotify or VLC"))
+            Small(L("Niente in riproduzione in Musica, Spotify o VLC", "Nothing playing in Music, Spotify or VLC"))
+        }
+    }
+}
+
+private struct ShelfTile: View {
+    @ObservedObject var shelf: Shelf
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Figure(text: "\(shelf.files.count)")
+                Small(L("file", shelf.files.count == 1 ? "file" : "files"))
+            }
+            Spacer(minLength: 0)
+            if shelf.files.isEmpty {
+                Small(L("Trascina qui i file da tenere a portata di mano", "Drop files here to keep them at hand"))
+            } else {
+                HStack(spacing: -6) {
+                    ForEach(shelf.files.prefix(4), id: \.self) { url in
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 26, height: 26)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct FocusTile: View {
+    @ObservedObject var focus: FocusTimer
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Figure(text: focus.text).monospacedDigit()
+            Small(focus.running ? L("In corso", "Running") : L("Pronto", "Ready"))
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                IconButton(symbol: focus.running ? "pause.fill" : "play.fill", help: focus.running ? L("Pausa", "Pause") : L("Avvia", "Start"),
+                           active: true) { focus.toggle() }
+                IconButton(symbol: "arrow.counterclockwise", help: L("Azzera", "Reset")) { focus.reset() }
+            }
+        }
+    }
+}
+
+private struct NoteTile: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            TextField(L("Scrivi e premi Invio", "Type and press Return"), text: $model.draft)
+                .textFieldStyle(.plain).font(.system(size: 11))
+                .padding(.horizontal, 7).padding(.vertical, 5)
+                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                .onSubmit { model.saveNote() }
+            ForEach(Array(model.notes.latest.enumerated()), id: \.offset) { _, title in
+                Button { model.module = .notes } label: {
+                    Text(title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
 
 private struct LauncherWidget: View {
     @ObservedObject var dashboard: Dashboard
-    let perRow: Int
     var body: some View {
         let items = dashboard.current.launcher
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 8), count: perRow), alignment: .leading, spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 28, maximum: 32), spacing: 6)], alignment: .leading, spacing: 6) {
             ForEach(items, id: \.self) { path in
                 Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 36, height: 36)
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .help(FileManager.default.displayName(atPath: path))
@@ -416,7 +1069,7 @@ private struct LauncherWidget: View {
                 }
             }
             Button { dashboard.addToLauncher() } label: {
-                Image(systemName: "plus").frame(width: 36, height: 36).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                Image(systemName: "plus").frame(width: 28, height: 28).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .help(L("Aggiungi app, cartelle o documenti", "Add apps, folders or documents"))
@@ -431,7 +1084,7 @@ private struct ShortcutsWidget: View {
     var body: some View {
         let chosen = dashboard.current.shortcuts
         ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6)], spacing: 6) {
                 ForEach(chosen, id: \.self) { name in
                     Button { Task.detached { _ = runTool("/usr/bin/shortcuts", ["run", name], timeout: 120) } } label: {
                         Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
@@ -473,135 +1126,12 @@ private struct QuoteWidget: View {
         let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
         let quote = Self.quotes[day % Self.quotes.count]
         VStack(alignment: .leading, spacing: 4) {
-            Text("“\(quote.0)”").font(.system(size: 12, weight: .medium)).italic().lineLimit(4)
+            Text("“\(quote.0)”").font(.system(size: 11, weight: .medium)).italic().lineLimit(5).minimumScaleFactor(0.85)
             Muted("— \(quote.1)")
         }
     }
 }
 
-private struct WorkdayWidget: View {
-    @ObservedObject var agenda: Agenda
-    @ObservedObject var settings: Settings
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let calendar = Calendar.current
-            let start = calendar.date(bySettingHour: settings.workStart, minute: 0, second: 0, of: context.date)!
-            let end = calendar.date(bySettingHour: settings.workEnd, minute: 0, second: 0, of: context.date)!
-            let total = max(end.timeIntervalSince(start), 1)
-            let done = min(max(context.date.timeIntervalSince(start), 0), total)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(done >= total ? L("Giornata finita", "Day done") : L("\(durationText(total - done)) rimaste", "\(durationText(total - done)) left"))
-                        .font(.system(size: 16, weight: .bold))
-                    Spacer()
-                    Muted("\(settings.workStart):00 – \(settings.workEnd):00")
-                }
-                ProgressView(value: done, total: total).tint(.blue)
-                if let next = agenda.meetings.first { Muted(L("Prossimo: \(next.title)", "Next: \(next.title)")).lineLimit(1) }
-            }
-        }
-    }
-}
-
-private struct ScreenTimeWidget: View {
-    @ObservedObject var screenTime: ScreenTime
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(durationText(screenTime.total)).font(.system(size: 20, weight: .bold))
-                Muted(L("oggi", "today"))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(screenTime.topApps.prefix(3), id: \.bundle) { app in
-                    HStack {
-                        Text(screenTime.name(app.bundle)).font(.system(size: 11)).lineLimit(1)
-                        Spacer()
-                        Muted(durationText(app.seconds))
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct PomodoroWidget: View {
-    @ObservedObject var focus: FocusTimer
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(focus.text).font(.system(size: 24, weight: .bold)).monospacedDigit()
-                Muted(focus.running ? L("In corso", "Running") : L("In pausa", "Paused"))
-            }
-            Spacer()
-            IconButton(symbol: "arrow.counterclockwise", help: L("Azzera", "Reset")) { focus.reset() }
-            IconButton(symbol: focus.running ? "pause.fill" : "play.fill", help: focus.running ? L("Pausa", "Pause") : L("Avvia", "Start"),
-                       active: true) { focus.toggle() }
-        }
-    }
-}
-
-private struct SystemWidget: View {
-    @ObservedObject var system: SystemStats
-    var body: some View {
-        VStack(spacing: 6) {
-            Bar(label: "CPU", detail: "\(Int(system.cpu))%", percent: system.cpu, color: .green)
-            Bar(label: "RAM", detail: "\(Int(system.ram))%", percent: system.ram, color: .blue)
-            Bar(label: L("Disco", "Disk"), detail: "\(Int(system.disk))%", percent: system.disk, color: .purple)
-        }
-    }
-}
-
-private struct NoteWidget: View {
-    @ObservedObject var model: Model
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TextField(L("Scrivi e premi Invio", "Type and press Return"), text: $model.draft)
-                .textFieldStyle(.plain).font(.system(size: 12))
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(chipColor, in: RoundedRectangle(cornerRadius: 8))
-                .onSubmit { model.saveNote() }
-            ForEach(Array(model.notes.latest.enumerated()), id: \.offset) { _, title in
-                Button { model.module = .notes } label: { Muted(title).lineLimit(1) }.buttonStyle(.plain)
-            }
-        }
-    }
-}
-
-/// Claude and Codex side by side: an animated mark, then each usage window with its reset time.
-private struct LimitsWidget: View {
-    @ObservedObject var limits: Limits
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            column("Claude", limits.claude, Color(red: 0.85, green: 0.47, blue: 0.34)) { ClaudeMark(color: $0) }
-            column("Codex", limits.codex, Color(white: 0.92)) { CodexMark(color: $0) }
-        }
-    }
-
-    private func column<Mark: View>(_ name: String, _ outcome: Outcome, _ color: Color,
-                                    @ViewBuilder mark: (Color) -> Mark) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                mark(color).frame(width: 18, height: 18)
-                Text(name).font(.system(size: 12, weight: .semibold))
-            }
-            if let problem = outcome.problem { Muted(problem).lineLimit(2) }
-            ForEach(outcome.limits.prefix(2)) { limit in
-                bar(limit, color)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private func bar(_ limit: Limit, _ color: Color) -> Bar {
-        let label: String = limit.duration == fiveHours ? "5 h" : limit.name
-        var detail: String = "\(Int(limit.percent.rounded()))%"
-        if let reset = limit.reset { detail += " · " + countdown(to: reset) }
-        var tint: Color = color
-        if limit.percent >= 90 { tint = .red }
-        else if limit.percent >= 70 { tint = .orange }
-        return Bar(label: label, detail: detail, percent: limit.percent, color: tint)
-    }
-}
 
 /// A starburst of rays that slowly turns and breathes.
 struct ClaudeMark: View {
