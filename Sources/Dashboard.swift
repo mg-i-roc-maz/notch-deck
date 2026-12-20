@@ -301,6 +301,12 @@ struct DashboardView: View {
                             shelf: model.shelf, settings: settings)
             }
         }
+        .background {
+            let slots = dashboard.current.slots
+            GlassLights(colors: slots.isEmpty ? [] : [slots[0], slots[slots.count / 2], slots[slots.count - 1]].map(\.tint))
+                .padding(-16)
+                .clipShape(RoundedRectangle(cornerRadius: 28))
+        }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.35), value: dashboard.editing)
         .animation(reduceMotion ? nil : .spring(duration: 0.35), value: dashboard.current.slots)
     }
@@ -321,8 +327,8 @@ struct DashboardView: View {
                 Label(dashboard.current.name, systemImage: "briefcase").font(.system(size: 11, weight: .semibold))
             }
             .menuStyle(.borderlessButton).fixedSize()
-            .tint(Module.today.color)
-            .padding(.horizontal, 8).padding(.vertical, 3).background(Module.today.color.opacity(0.18), in: Capsule())
+            .tint(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3).background(Color.white.opacity(0.12), in: Capsule())
             if dashboard.editing {
                 Text(L("trascina per spostare o aggiungere", "drag to move or add")).font(.system(size: 11)).foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -358,29 +364,29 @@ private struct ContextBanner: View {
         if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(now) < 15 * 60 {
             let left = start.timeIntervalSince(now)
             BannerSlot(key: next.id + (left <= 0 ? "now" : "")) {
-                BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300, vivid: true,
+                BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300, glass: true,
                            title: left <= 0 ? L("Adesso: ", "Now: ") + next.title : "\(countdown(to: start).capitalizedFirst) · \(next.title)",
                            detail: "\(timeText(start))–\(next.end.map(timeText) ?? "")" + (next.location.isEmpty ? "" : " · \(next.location)")) {
-                    if let link = next.link { Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) } }
+                    if let link = next.link { Chip(title: L("Entra", "Join"), color: Color.white.opacity(0.22)) { NSWorkspace.shared.open(link) } }
                 }
             }
         } else if let nudge = health.signal {
             BannerSlot(key: "nudge-" + nudge.rawValue) {
-                BannerCard(icon: nudge.icon, color: Module.health.color, pulse: true, vivid: true, title: nudge.title, detail: nudge.detail) {
+                BannerCard(icon: nudge.icon, color: Module.health.color, pulse: true, glass: true, title: nudge.title, detail: nudge.detail) {
                     Chip(title: L("Fatto", "Done"), color: Module.health.color.opacity(0.5)) { health.complete(nudge) }
                     Chip(title: L("Dopo", "Later")) { health.later(nudge) }
                 }
             }
         } else if let next = agenda.meetings.first, let start = next.start {
             BannerSlot(key: "next-" + next.id) {
-                BannerCard(icon: "calendar", color: Module.calendar.color, vivid: true, title: "\(timeText(start)) · \(next.title)",
+                BannerCard(icon: "calendar", color: Module.calendar.color, glass: true, title: "\(timeText(start)) · \(next.title)",
                            detail: countdown(to: start).capitalizedFirst + (next.location.isEmpty ? "" : " · \(next.location)")) {
                     EmptyView()
                 }
             }
         } else {
             BannerSlot(key: "day") {
-                BannerCard(icon: "sun.max", color: Module.today.color, vivid: true, title: greeting(now),
+                BannerCard(icon: "sun.max", color: Module.today.color, glass: true, title: greeting(now),
                            detail: now.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalizedFirst
                                + " · " + L("nessun altro evento oggi", "nothing else today")) {
                     EmptyView()
@@ -416,8 +422,7 @@ private struct DayTimeline: View {
                 let x: (Date) -> CGFloat = { date in CGFloat(min(max(date.timeIntervalSince(start) / total, 0), 1)) * width }
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)).frame(width: width, height: 30)
-                    RoundedRectangle(cornerRadius: 9).fill(LinearGradient(colors: [Module.day.color.opacity(0.1), Module.day.color.opacity(0.35)],
-                                                                         startPoint: .leading, endPoint: .trailing))
+                    RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.07))
                         .frame(width: x(context.date), height: 30)
                     ForEach(items) { item in
                         let left = x(item.start ?? start)
@@ -426,17 +431,15 @@ private struct DayTimeline: View {
                             Text(item.title).font(.system(size: 10, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .frame(width: right - left - 2, height: 22, alignment: .leading)
-                                .background(item.color.gradient, in: RoundedRectangle(cornerRadius: 6))
-                                .shadow(color: item.color.opacity(0.6), radius: 5)
+                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
+                                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.22), lineWidth: 1) }
                                 .offset(x: left + 1, y: 4)
                                 .help("\(timeText(item.start ?? start))–\(timeText(item.end ?? start)) · \(item.title)")
                         }
                     }
                     if context.date > start && context.date < start.addingTimeInterval(total) {
                         Capsule().fill(Color.white).frame(width: 2, height: 36).offset(x: x(context.date) - 1, y: -3)
-                            .shadow(color: .white.opacity(0.8), radius: 4)
                         Circle().fill(Color.white).frame(width: 8, height: 8).offset(x: x(context.date) - 4, y: -6)
-                            .shadow(color: .white, radius: 5)
                     }
                     ForEach(hours, id: \.self) { hour in
                         Text("\(hour)").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -499,34 +502,28 @@ private struct TileCard: View {
                     Image(systemName: kind.icon).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 18, height: 18)
                         .background(kind.tint.gradient, in: RoundedRectangle(cornerRadius: 5))
-                        .shadow(color: kind.tint.opacity(0.6), radius: 4)
-                    Text(kind.label).font(.system(size: 10, weight: .heavy)).tracking(0.6).foregroundStyle(kind.tint).lineLimit(1)
+                    Text(kind.label).font(.system(size: 10, weight: .heavy)).tracking(0.6).foregroundStyle(.white).lineLimit(1)
                     Spacer(minLength: 0)
                 }
             }
             TileContent(kind: kind, compact: compact, model: model, dashboard: dashboard)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .allowsHitTesting(!dashboard.editing)
-            TileButton(kind: kind, opens: opens, model: model, media: model.media, focus: model.focus)
+            TileButtons(kind: kind, opens: opens, model: model, media: model.media, focus: model.focus)
                 .allowsHitTesting(!dashboard.editing)
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Glass: a pale veil over the coloured lights behind the tiles, a light edge and a highlight at the top.
         .background {
-            ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.09))
-                RoundedRectangle(cornerRadius: 18).fill(LinearGradient(
-                    colors: [kind.tint.opacity(lit ? 0.46 : 0.36), kind.tint.opacity(0.07)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-                Image(systemName: kind.icon).font(.system(size: 70, weight: .bold)).foregroundStyle(kind.tint.opacity(0.1))
-                    .offset(x: 16, y: 10)
-                    .accessibilityHidden(true)
+            ZStack {
+                RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(lit ? 0.11 : 0.07))
+                RoundedRectangle(cornerRadius: 18).fill(LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .shadow(color: kind.tint.opacity(lit ? 0.45 : 0.22), radius: lit ? 14 : 9, y: 3)
+            .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 18).strokeBorder(kind.tint.opacity(lit ? 0.75 : 0.45), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(lit ? 0.22 : 0.13), lineWidth: 1)
         }
         .overlay {
             if selected || targeted {
@@ -573,54 +570,126 @@ private struct TileCard: View {
     }
 }
 
-/// The large button at the bottom of a tile: open the section, or the tile's own quick action.
-private struct TileButton: View {
+/// The buttons at the bottom of a tile: a wide «Open ›» and, where the tile has one, a square key for its quick action.
+/// A tile with nothing to open (Focus) gets its action as the wide button instead.
+private struct TileButtons: View {
     let kind: WidgetKind
     let opens: Module?
     @ObservedObject var model: Model
     @ObservedObject var media: Media
     @ObservedObject var focus: FocusTimer
-    @State private var hovering = false
 
-    private var action: (title: String, symbol: String?, run: () -> Void)? {
+    private struct Act {
+        let title: String
+        let symbol: String
+        let run: () -> Void
+    }
+
+    /// What «Open» does: the tile's section, or the app it shows.
+    private var open: (() -> Void)? {
+        if let opens { let model = self.model; return { model.module = opens } }
         switch kind {
-        case .weather: return (L("Aggiorna", "Refresh"), "arrow.clockwise", { model.weather.refresh() })
-        case .water: return (L("+1 bicchiere", "+1 glass"), nil, { model.health.water(1) })
+        case .weather: return { openApp("com.apple.weather") }
+        case .nowPlaying:
+            guard media.track != nil else { return nil }
+            let media = self.media
+            return { media.openPlayer() }
+        default: return nil
+        }
+    }
+
+    private var quick: Act? {
+        let model = self.model, media = self.media, focus = self.focus
+        switch kind {
+        case .weather: return Act(title: L("Aggiorna", "Refresh"), symbol: "arrow.clockwise") { model.weather.refresh() }
+        case .water: return Act(title: L("+1 bicchiere", "+1 glass"), symbol: "plus") { model.health.water(1) }
         case .nowPlaying:
             guard let track = media.track else { return nil }
-            let media = self.media
-            if track.playing { return (L("Pausa", "Pause"), "pause.fill", { media.command(.toggle) }) }
-            return (L("Riproduci", "Play"), "play.fill", { media.command(.toggle) })
+            if track.playing { return Act(title: L("Pausa", "Pause"), symbol: "pause.fill") { media.command(.toggle) } }
+            return Act(title: L("Riproduci", "Play"), symbol: "play.fill") { media.command(.toggle) }
         case .pomodoro:
-            let focus = self.focus
-            if focus.running { return (L("Pausa", "Pause"), "pause.fill", { focus.toggle() }) }
-            return (L("Avvia", "Start"), "play.fill", { focus.toggle() })
-        default:
-            guard let opens else { return nil }
-            return (L("Apri", "Open"), nil, { model.module = opens })
+            if focus.running { return Act(title: L("Pausa", "Pause"), symbol: "pause.fill") { focus.toggle() } }
+            return Act(title: L("Avvia", "Start"), symbol: "play.fill") { focus.toggle() }
+        default: return nil
         }
     }
 
     var body: some View {
-        if let action {
-            Button(action: action.run) {
-                HStack(spacing: 4) {
-                    if let symbol = action.symbol { Image(systemName: symbol).font(.system(size: 10, weight: .heavy)) }
-                    Text(action.title).lineLimit(1).minimumScaleFactor(0.8)
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .heavy))
+        let quick = self.quick
+        HStack(spacing: 6) {
+            if let open {
+                GlassKey(help: L("Apri", "Open") + " \(kind.title)", action: open) {
+                    HStack(spacing: 4) {
+                        Text(L("Apri", "Open"))
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .heavy))
+                    }
                 }
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(kind.tint.isLight ? Color.black.opacity(0.85) : Color.white)
-                .frame(maxWidth: .infinity).frame(height: 28)
-                .background(kind.tint.opacity(hovering ? 1 : 0.78).gradient, in: RoundedRectangle(cornerRadius: 9))
-                .shadow(color: kind.tint.opacity(hovering ? 0.7 : 0.35), radius: hovering ? 8 : 4)
-                .contentShape(RoundedRectangle(cornerRadius: 9))
+                if let quick {
+                    GlassKey(help: quick.title, action: quick.run) { Image(systemName: quick.symbol) }.frame(width: 34)
+                }
+            } else if let quick {
+                GlassKey(help: quick.title, action: quick.run) {
+                    Label(quick.title, systemImage: quick.symbol).lineLimit(1)
+                }
+                if kind == .pomodoro {
+                    let focus = self.focus
+                    GlassKey(help: L("Azzera", "Reset"), action: { focus.reset() }) { Image(systemName: "arrow.counterclockwise") }
+                        .frame(width: 34)
+                }
             }
-            .buttonStyle(PressStyle())
-            .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.15), value: hovering)
-            .accessibilityLabel(action.title + (kind.module != nil && action.symbol == nil && kind != .water ? " \(kind.title)" : ""))
         }
+    }
+}
+
+/// A glass key at the bottom of a tile: lighter under the pointer.
+private struct GlassKey<Content: View>: View {
+    let help: String
+    let action: () -> Void
+    @ViewBuilder var content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity).frame(height: 28)
+                .background(Color.white.opacity(hovering ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 9))
+                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(hovering ? 0.3 : 0.16), lineWidth: 1) }
+                .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(PressStyle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// Opens an app by its bundle identifier, if it is installed.
+@MainActor private func openApp(_ bundle: String) {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return }
+    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+}
+
+/// Soft coloured lights behind the glass tiles, in the colours of the tiles shown.
+private struct GlassLights: View {
+    let colors: [Color]
+
+    var body: some View {
+        GeometryReader { space in
+            let width = space.size.width
+            ZStack {
+                ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
+                    Ellipse().fill(color.opacity(0.32))
+                        .frame(width: width * 0.34, height: 130)
+                        .position(x: width * (0.15 + 0.7 * CGFloat(index) / CGFloat(max(colors.count - 1, 1))), y: space.size.height * 0.58)
+                }
+                Ellipse().fill(Color.blue.opacity(0.22)).frame(width: width * 0.36, height: 90).position(x: width * 0.74, y: 30)
+            }
+            .blur(radius: 44)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -753,8 +822,8 @@ private struct Catalog: View {
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 32)
-                    .background(kind.tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(kind.tint.opacity(0.35), lineWidth: 1) }
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                     .onTapGesture { dashboard.choose(kind) }
                     .accessibilityElement(children: .combine)
@@ -815,14 +884,14 @@ private struct Suggestions: View {
                     ForEach(list) { hint in
                         Button(action: hint.run) {
                             HStack(spacing: 7) {
-                                Circle().fill(hint.color).frame(width: 7, height: 7).shadow(color: hint.color, radius: 3)
+                                Circle().fill(hint.color).frame(width: 7, height: 7)
                                 Text(hint.text).foregroundStyle(.primary)
                                 Text(hint.action + " ›").fontWeight(.bold).foregroundStyle(hint.color)
                             }
                             .font(.system(size: 12)).lineLimit(1)
                             .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(hint.color.opacity(0.14), in: Capsule())
-                            .overlay { Capsule().strokeBorder(hint.color.opacity(0.4), lineWidth: 1) }
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .overlay { Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1) }
                             .contentShape(Capsule())
                         }
                         .buttonStyle(PressStyle())
@@ -897,8 +966,7 @@ private struct TileContent: View {
 private struct Figure: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 28, weight: .heavy, design: .rounded)).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.6)
-            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+        Text(text).font(.system(size: 28, weight: .bold)).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 
@@ -954,7 +1022,6 @@ private struct LimitRing: View {
                 Circle().trim(from: 0, to: min(max((percent ?? 0) / 100, 0), 1))
                     .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: color.opacity(0.7), radius: 4)
                 Text(percent.map { "\(Int($0.rounded()))" } ?? "–").font(.system(size: 9, weight: .bold)).monospacedDigit()
             }
             .frame(width: 30, height: 30)
@@ -1026,7 +1093,6 @@ private struct WeatherTile: View {
                     Figure(text: "\(Int(now.temperature.rounded()))°")
                     Spacer(minLength: 0)
                     Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 24))
-                        .shadow(color: .yellow.opacity(0.6), radius: 6)
                 }
                 Small(now.text)
                 Spacer(minLength: 0)
@@ -1058,8 +1124,7 @@ private struct WaterTile: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 3) {
                     ForEach(0..<drops, id: \.self) { index in
                         Image(systemName: "drop.fill").font(.system(size: 13))
-                            .foregroundStyle(Color.cyan.opacity(index < full ? 1 : 0.25))
-                            .shadow(color: .cyan.opacity(index < full ? 0.7 : 0), radius: 3)
+                            .foregroundStyle(index < full ? Color(red: 0.75, green: 0.94, blue: 1) : Color.white.opacity(0.18))
                     }
                 }
                 .contentShape(Rectangle())
@@ -1089,8 +1154,8 @@ private struct LimitsTile: View {
     }
 
     private func tint(_ limit: Limit?) -> Color {
-        guard let limit else { return .orange }
-        return limit.percent >= 90 ? .red : .orange
+        guard let limit else { return .white }
+        return limit.percent >= 90 ? .red : .white
     }
 }
 
@@ -1243,9 +1308,6 @@ private struct FocusTile: View {
             Figure(text: focus.text).monospacedDigit()
             Small(focus.running ? L("In corso", "Running") : L("Pronto", "Ready"))
             Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                IconButton(symbol: "arrow.counterclockwise", help: L("Azzera", "Reset")) { focus.reset() }
-            }
         }
     }
 }
@@ -1397,13 +1459,5 @@ struct CodexMark: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-extension Color {
-    /// Whether dark text reads better than white on this colour.
-    var isLight: Bool {
-        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return false }
-        return 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent > 0.7
     }
 }
