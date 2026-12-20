@@ -82,6 +82,11 @@ final class Model: ObservableObject {
             if slots.contains(.weather) { weather.refresh() }
             if slots.contains(.nowPlaying) { media.refresh() }
             if slots.contains(.limits) { limits.refresh() }
+            if slots.contains(.dev) {
+                terminals.refresh()
+                hosts.refresh()
+                vpn.refresh()
+            }
         case .calendar, .day:
             agenda.refresh()
         case .todo:
