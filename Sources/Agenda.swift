@@ -44,6 +44,8 @@ final class Agenda: ObservableObject {
     /// calendarIdentifiers the user turned off; new Calendars stay visible.
     /// shortcut: identifiers may change after an Account re-sync and the Calendar reappears; add a title fallback if users hit it.
     @Published private(set) var hiddenCalendars: [String] = UserDefaults.standard.stringArray(forKey: "hiddenCalendars") ?? []
+    /// The account of the current Dashboard profile: only its calendars show. Nil shows every account.
+    private(set) var account: String?
     private(set) var store = EKEventStore()
     private var askedEvents = false
     private var askedReminders = false
@@ -86,10 +88,19 @@ final class Agenda: ObservableObject {
         reload(ask: false, reminders: false)
     }
 
+    /// Follows the profile: rereads events at once when its account changes.
+    func setAccount(_ account: String?) {
+        guard account != self.account else { return }
+        self.account = account
+        reload(ask: false, reminders: false)
+    }
+
     func events(from start: Date, days: Int) -> [Item] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
               let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { return [] }
-        let visible = store.calendars(for: .event).filter { !hiddenCalendars.contains($0.calendarIdentifier) }
+        let visible = store.calendars(for: .event).filter {
+            !hiddenCalendars.contains($0.calendarIdentifier) && (account == nil || $0.source?.title == account)
+        }
         // An empty list means "every calendar" to EventKit.
         guard !visible.isEmpty else { return [] }
         return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: visible))

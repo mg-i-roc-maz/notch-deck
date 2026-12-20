@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.28"
+VERSION="0.29"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -27,7 +27,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSLocationWhenInUseUsageDescription</key><string>NotchDeck shows the weather where you are.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>NotchDeck saves the files made by the Shelf tools in Downloads.</string>
   <key>NSCameraUsageDescription</key><string>NotchDeck shows the camera in the Mirror widget.</string>
-  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN, brings your terminal windows to the front and syncs your notes with the Notes app, shows what Music, Spotify or VLC is playing and counts and empties the Trash through Finder.</string>
+  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN, brings your terminal windows to the front and syncs your notes with the Notes app, shows what Music, Spotify or VLC is playing, counts unread mail in Mail and counts and empties the Trash through Finder.</string>
 </dict></plist>
 PLIST
 # Check the one-time codes against the RFC 6238 test values before building.

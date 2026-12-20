@@ -3,7 +3,7 @@ import SwiftUI
 
 enum WidgetKind: String, Codable, CaseIterable, Identifiable {
     case events, reminders, weather, water, limits, dev, screenTime, system, nowPlaying, shelf, pomodoro, note,
-         launcher, shortcuts, quickActions, quote, mirror,
+         launcher, shortcuts, quickActions, quote, mirror, mail,
          // Saved by earlier versions, which had four fixed slots: still read, no longer offered.
          launcherWide, dayProgress, empty
     var id: String { rawValue }
@@ -30,6 +30,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .quickActions: return L("Azioni rapide", "Quick actions")
         case .quote: return L("Citazione", "Quote")
         case .mirror: return L("Specchio", "Mirror")
+        case .mail: return "Mail"
         case .dayProgress: return L("Avanzamento giornata", "Day progress")
         case .empty: return L("Vuoto", "Empty")
         }
@@ -66,6 +67,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .quickActions: return "switch.2"
         case .quote: return "quote.opening"
         case .mirror: return "person.crop.square"
+        case .mail: return "envelope.fill"
         case .dayProgress: return "sun.max"
         case .empty: return "square.dashed"
         }
@@ -90,6 +92,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .shortcuts: return .indigo
         case .quickActions: return .cyan
         case .quote: return .mint
+        case .mail: return Color(red: 0.2, green: 0.55, blue: 1)
         case .mirror, .dayProgress, .empty: return .gray
         }
     }
@@ -120,6 +123,11 @@ struct Profile: Codable, Identifiable {
     var auto = false
     var from = 9
     var to = 18
+    /// The Internet Account whose calendars show while the profile is on; nil shows every account.
+    /// Optional, like the next one, so the profiles saved before them still decode.
+    var calendarAccount: String?
+    /// The Mail account the Mail tile reads; nil reads every inbox.
+    var mailAccount: String?
 
     func covers(hour: Int) -> Bool { from <= to ? (from..<to).contains(hour) : (hour >= from || hour < to) }
 }
@@ -595,6 +603,9 @@ private struct TileButton: View {
             let focus = self.focus
             if focus.running { return (L("Pausa", "Pause"), "pause.fill", { focus.toggle() }) }
             return (L("Avvia", "Start"), "play.fill", { focus.toggle() })
+        case .mail:
+            let mail = model.mail
+            return (L("Apri Mail", "Open Mail"), "envelope", { mail.open() })
         default:
             guard let opens else { return nil }
             return (L("Apri", "Open"), nil, { model.module = opens })
@@ -888,6 +899,7 @@ private struct TileContent: View {
         case .quickActions: QuickActionsWidget(actions: model.quickActions).scaleEffect(0.8, anchor: .topLeading)
         case .quote: QuoteWidget()
         case .mirror: MirrorView().clipShape(RoundedRectangle(cornerRadius: 10))
+        case .mail: MailTile(mail: model.mail, compact: compact)
         case .dayProgress, .empty: Color.clear
         }
     }
@@ -985,32 +997,79 @@ private struct EventsTile: View {
     }
 }
 
+/// Today's reminders (the overdue ones first, in red), a line, then tomorrow's.
 private struct TodoTile: View {
     @ObservedObject var agenda: Agenda
     let tasks: Tasks
     let compact: Bool
     var body: some View {
+        let calendar = Calendar.current
         let open = agenda.reminders.filter { !$0.done }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
-        let overdue = open.filter(\.overdue).count
+        let today = open.filter { item in item.overdue || item.start.map(calendar.isDateInToday) ?? false }
+        let tomorrow = open.filter { item in !item.overdue && (item.start.map(calendar.isDateInTomorrow) ?? false) }
+        // The rows that fit: today takes what it needs, leaving at least one row to tomorrow.
+        let rows = compact ? 2 : 3
+        let todayRows = min(max(today.count, 1), rows - 1)
+        let tomorrowRows = max(1, rows - todayRows)
+        VStack(alignment: .leading, spacing: 3) {
+            section(L("OGGI", "TODAY"), today, rows: todayRows, empty: L("Niente per oggi", "Nothing for today"))
+            Divider().overlay(Color.white.opacity(0.25)).padding(.vertical, 1)
+            section(L("DOMANI", "TOMORROW"), tomorrow, rows: tomorrowRows, empty: L("Niente per domani", "Nothing for tomorrow"))
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private func section(_ title: String, _ items: [Item], rows: Int, empty: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title).font(.system(size: 9, weight: .heavy)).tracking(0.5).foregroundStyle(.secondary)
+            Text("\(items.count)").font(.system(size: 9, weight: .heavy)).monospacedDigit()
+                .foregroundStyle(items.contains(where: \.overdue) ? Color.orange : Color.secondary)
+            Spacer(minLength: 0)
+            if items.count > rows { Text("+\(items.count - rows)").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
+        }
+        if items.isEmpty { Small(empty).lineLimit(1) }
+        ForEach(items.prefix(rows)) { item in
+            Button { tasks.toggle(item) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "circle").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(item.overdue ? Color.red : Color.orange)
+                    Text(item.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Completa", "Complete"))
+        }
+    }
+}
+
+/// Unread mail of the profile's account, with the latest senders.
+private struct MailTile: View {
+    @ObservedObject var mail: Mail
+    let compact: Bool
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Figure(text: "\(overdue > 0 ? overdue : open.count)")
-                Text(overdue > 0 ? L("in ritardo", "overdue") : L("aperti", "open"))
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(overdue > 0 ? Color.orange : Color.secondary)
+                Figure(text: mail.unread.map(String.init) ?? "–")
+                Small(L("non lette", "unread"))
             }
+            Text(mail.account ?? L("Tutte le caselle", "All inboxes")).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
-            if open.isEmpty { Small(L("Tutto fatto", "All done")) }
-            ForEach(open.prefix(compact ? 2 : 3)) { item in
-                Button { tasks.toggle(item) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "circle").font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(item.overdue ? Color.red : Color.orange)
-                        Text(item.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                    }
-                    .contentShape(Rectangle())
+            if !mail.running {
+                Small(L("Mail è chiusa", "Mail is closed"))
+            } else if mail.unread == nil && mail.reading {
+                Small(L("Lettura…", "Reading…"))
+            } else if mail.unread == nil {
+                Small(L("Account non letto: controlla Impostazioni", "Account not read: check Settings"))
+            } else if mail.messages.isEmpty {
+                Small(L("Nessun messaggio da leggere", "Nothing to read"))
+            }
+            ForEach(mail.messages.prefix(compact ? 1 : 2)) { message in
+                HStack(spacing: 5) {
+                    Text(message.sender).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
+                    Text(message.subject).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .help(L("Completa", "Complete"))
             }
         }
     }
