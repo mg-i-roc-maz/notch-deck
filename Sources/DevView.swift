@@ -5,6 +5,7 @@ struct DevView: View {
     @ObservedObject var terminals: Terminals
     @ObservedObject var hosts: Hosts
     @ObservedObject var vpn: VPN
+    @ObservedObject var limits: Limits
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let color = Module.dev.color
 
@@ -94,6 +95,9 @@ struct DevView: View {
                         }
                     }
                 }
+                .frame(maxHeight: 56)
+                SectionLabel(L("LIMITI AI", "AI LIMITS"))
+                ScrollView { AILimits(limits: limits) }.frame(maxHeight: 96)
             }
             .frame(width: 260)
         }
@@ -229,5 +233,62 @@ private struct VPNTile: View {
         case .off: return L("disconnessa", "disconnected")
         case .changing: return L("in corso…", "working…")
         }
+    }
+}
+
+/// The Claude and Codex limits: how much is used of each window and when it starts again.
+private struct AILimits: View {
+    @ObservedObject var limits: Limits
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            service("Claude", limits.claude)
+            service("Codex", limits.codex)
+        }
+    }
+
+    @ViewBuilder private func service(_ name: String, _ outcome: Outcome) -> some View {
+        if outcome.limits.isEmpty {
+            HStack(spacing: 6) {
+                Text(name).font(.system(size: 11, weight: .semibold))
+                Text(outcome.problem ?? L("Caricamento…", "Loading…")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        } else {
+            ForEach(outcome.limits) { limit in
+                LimitRow(service: name, limit: limit)
+            }
+        }
+    }
+}
+
+private struct LimitRow: View {
+    let service: String
+    let limit: Limit
+
+    var body: some View {
+        let color: Color = limit.percent >= 90 ? .red : limit.percent >= 70 ? .orange : Module.dev.color
+        VStack(spacing: 3) {
+            HStack(spacing: 4) {
+                Text("\(service) · \(limit.name)").font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                if let reset = limit.reset {
+                    Text(L("riparte ", "resets ") + resetText(reset)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text("\(Int(limit.percent.rounded()))%").font(.system(size: 11, weight: .bold)).monospacedDigit()
+            }
+            GeometryReader { space in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(color).frame(width: space.size.width * min(max(limit.percent, 0), 100) / 100)
+                }
+            }
+            .frame(height: 4)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(service) \(limit.name): \(Int(limit.percent.rounded()))%")
+    }
+
+    private func resetText(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? timeText(date) : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 }
