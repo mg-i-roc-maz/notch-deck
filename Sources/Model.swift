@@ -107,6 +107,7 @@ final class Model: ObservableObject {
             terminals.refresh()
             hosts.refresh()
             vpn.refresh()
+            limits.refresh()
         case .notes:
             notes.syncIfDue()
         case .shelf, .language, .health, .screenTime, .settings:

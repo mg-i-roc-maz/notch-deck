@@ -49,6 +49,12 @@ final class Media: ObservableObject {
         }
     }
 
+    /// Brings the player that is playing to the front.
+    func openPlayer() {
+        guard let player, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: player.bundle) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     func command(_ command: Command) {
         guard let player else { return }
         let verb: String
