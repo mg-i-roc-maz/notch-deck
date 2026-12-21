@@ -19,6 +19,10 @@ struct Item: Identifiable {
     let color: Color
     let done: Bool
     let link: URL?
+    /// The event's organizer, "" when there is none or for a reminder.
+    let organizer: String
+    /// How many people are invited, 0 when the event lists none.
+    let attendees: Int
 
     var overdue: Bool {
         guard kind == .reminder, !done, let start else { return false }
@@ -44,6 +48,8 @@ final class Agenda: ObservableObject {
     /// calendarIdentifiers the user turned off; new Calendars stay visible.
     /// shortcut: identifiers may change after an Account re-sync and the Calendar reappears; add a title fallback if users hit it.
     @Published private(set) var hiddenCalendars: [String] = UserDefaults.standard.stringArray(forKey: "hiddenCalendars") ?? []
+    /// The account of the current Dashboard profile: only its calendars show. Nil shows every account.
+    private(set) var account: String?
     private(set) var store = EKEventStore()
     private var askedEvents = false
     private var askedReminders = false
@@ -86,10 +92,19 @@ final class Agenda: ObservableObject {
         reload(ask: false, reminders: false)
     }
 
+    /// Follows the profile: rereads events at once when its account changes.
+    func setAccount(_ account: String?) {
+        guard account != self.account else { return }
+        self.account = account
+        reload(ask: false, reminders: false)
+    }
+
     func events(from start: Date, days: Int) -> [Item] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
               let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { return [] }
-        let visible = store.calendars(for: .event).filter { !hiddenCalendars.contains($0.calendarIdentifier) }
+        let visible = store.calendars(for: .event).filter {
+            !hiddenCalendars.contains($0.calendarIdentifier) && (account == nil || $0.source?.title == account)
+        }
         // An empty list means "every calendar" to EventKit.
         guard !visible.isEmpty else { return [] }
         return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: visible))
@@ -147,7 +162,9 @@ final class Agenda: ObservableObject {
                         title: event.title ?? L("Senza titolo", "Untitled"),
                         start: event.startDate, end: event.endDate, allDay: event.isAllDay,
                         location: event.location ?? "", notes: event.notes ?? "",
-                        calendar: event.calendar?.title ?? "", color: color, done: false, link: link(of: event))
+                        calendar: event.calendar?.title ?? "", color: color, done: false, link: link(of: event),
+                        organizer: event.organizer.map { $0.isCurrentUser ? L("Tu", "You") : ($0.name ?? "") } ?? "",
+                        attendees: event.attendees?.count ?? 0)
         }
         let reminder = source as! EKReminder
         let due = reminder.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
@@ -155,7 +172,8 @@ final class Agenda: ObservableObject {
                     title: reminder.title ?? L("Senza titolo", "Untitled"), start: due, end: nil,
                     allDay: reminder.dueDateComponents?.hour == nil,
                     location: reminder.location ?? "", notes: reminder.notes ?? "",
-                    calendar: reminder.calendar?.title ?? "", color: color, done: reminder.isCompleted, link: nil)
+                    calendar: reminder.calendar?.title ?? "", color: color, done: reminder.isCompleted, link: nil,
+                    organizer: "", attendees: 0)
     }
 
     /// First video call address found in the event.

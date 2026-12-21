@@ -34,6 +34,7 @@ final class Model: ObservableObject {
     let languageTools = LanguageTools()
     /// Created at launch so Keep awake comes back after a restart.
     let quickActions = QuickActions()
+    let mail = Mail()
     lazy var weather = Weather(settings: settings)
     lazy var tasks = Tasks(agenda: agenda, settings: settings)
     lazy var health = Health(settings: settings, agenda: agenda)
@@ -41,12 +42,19 @@ final class Model: ObservableObject {
 
     private var timer: Timer?
     private var watch: AnyCancellable?
+    private var profileWatch: AnyCancellable?
 
     init() {
         _ = health // starts the break and eye timers at launch
         _ = screenTime
         // Settings changes redraw the panel, which observes the model.
         watch = settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        // The calendar and Mail accounts follow the current profile.
+        profileWatch = dashboard.$currentID.combineLatest(dashboard.$profiles).sink { [weak self] id, profiles in
+            guard let self, let profile = profiles.first(where: { $0.id == id }) ?? profiles.first else { return }
+            agenda.setAccount(profile.calendarAccount)
+            mail.setAccount(profile.mailAccount)
+        }
     }
 
     /// The module on screen: the saved one, or the first enabled one if it was turned off.
@@ -81,6 +89,7 @@ final class Model: ObservableObject {
             system.refresh()
             if slots.contains(.weather) { weather.refresh() }
             if slots.contains(.nowPlaying) { media.refresh() }
+            if slots.contains(.mail) { mail.refresh() }
             if slots.contains(.limits) { limits.refresh() }
             if slots.contains(.dev) {
                 terminals.refresh()

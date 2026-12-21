@@ -159,6 +159,7 @@ struct SettingsView: View {
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var agenda: Agenda
     @ObservedObject var health: Health
+    @ObservedObject var mail: Mail
 
     var body: some View {
         ScrollView {
@@ -187,6 +188,7 @@ struct SettingsView: View {
                             Stepper(L("alle \(dashboard.current.to):00", "to \(dashboard.current.to):00"), value: $dashboard.current.to, in: 0...23)
                         }
                     }
+                    ProfileAccounts(dashboard: dashboard, agenda: agenda, mail: mail)
                 }
                 .font(.system(size: 12))
                 Card(title: L("Moduli", "Modules"), icon: "square.grid.3x3") {
@@ -244,6 +246,59 @@ struct SettingsView: View {
     /// Taller than the other modules so the cards fit, but never past the screen under the menu bar.
     private static var height: CGFloat {
         min(560, max(300, (NSScreen.main?.visibleFrame.height ?? 900) - 200))
+    }
+}
+
+/// The calendar account and the Mail account of the current profile, so Work and Personal can show different ones.
+struct ProfileAccounts: View {
+    @ObservedObject var dashboard: Dashboard
+    @ObservedObject var agenda: Agenda
+    @ObservedObject var mail: Mail
+
+    var body: some View {
+        HStack {
+            Text(L("Calendario", "Calendar"))
+            Spacer()
+            Picker("", selection: $dashboard.current.calendarAccount) {
+                Text(L("Tutti gli account", "Every account")).tag(String?.none)
+                ForEach(choices(calendarAccounts, dashboard.current.calendarAccount), id: \.self) { Text($0).tag(String?.some($0)) }
+            }
+            .labelsHidden().frame(width: 200)
+            .accessibilityLabel(L("Account del calendario", "Calendar account"))
+        }
+        HStack {
+            Text("Mail")
+            Spacer()
+            if mail.loadingAccounts { ProgressView().controlSize(.small) }
+            Button(L("Aggiorna account", "Reload accounts")) { mail.loadAccounts() }
+                .controlSize(.small)
+                .help(L("Chiede gli account a Mail, aprendola se è chiusa", "Asks Mail for its accounts, opening it if it is closed"))
+            Picker("", selection: Binding(get: { dashboard.current.mailAccount }, set: { account in
+                dashboard.current.mailAccount = account
+                // Choosing an account brings the Mail tile to this profile, when there is room.
+                if account != nil, !dashboard.current.slots.contains(.mail), dashboard.current.slots.count < Dashboard.maxTiles {
+                    dashboard.current.slots.append(.mail)
+                }
+            })) {
+                Text(L("Tutte le caselle", "All inboxes")).tag(String?.none)
+                ForEach(choices(mail.accounts, dashboard.current.mailAccount), id: \.self) { Text($0).tag(String?.some($0)) }
+            }
+            .labelsHidden().frame(width: 200)
+            .accessibilityLabel(L("Account di Mail", "Mail account"))
+        }
+        .onAppear { if mail.accounts.isEmpty, NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == "com.apple.mail" }) { mail.loadAccounts() } }
+    }
+
+    /// The Internet Accounts that have event calendars.
+    private var calendarAccounts: [String] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
+        return Array(Set(agenda.store.calendars(for: .event).compactMap { $0.source?.title })).sorted()
+    }
+
+    /// The names to offer, keeping the saved one even if the account is gone, so the picker never shows a blank.
+    private func choices(_ names: [String], _ saved: String?) -> [String] {
+        guard let saved, !names.contains(saved) else { return names }
+        return names + [saved]
     }
 }
 
