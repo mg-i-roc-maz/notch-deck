@@ -19,6 +19,10 @@ struct Item: Identifiable {
     let color: Color
     let done: Bool
     let link: URL?
+    /// The event's organizer, "" when there is none or for a reminder.
+    let organizer: String
+    /// How many people are invited, 0 when the event lists none.
+    let attendees: Int
 
     var overdue: Bool {
         guard kind == .reminder, !done, let start else { return false }
@@ -158,7 +162,9 @@ final class Agenda: ObservableObject {
                         title: event.title ?? L("Senza titolo", "Untitled"),
                         start: event.startDate, end: event.endDate, allDay: event.isAllDay,
                         location: event.location ?? "", notes: event.notes ?? "",
-                        calendar: event.calendar?.title ?? "", color: color, done: false, link: link(of: event))
+                        calendar: event.calendar?.title ?? "", color: color, done: false, link: link(of: event),
+                        organizer: event.organizer.map { $0.isCurrentUser ? L("Tu", "You") : ($0.name ?? "") } ?? "",
+                        attendees: event.attendees?.count ?? 0)
         }
         let reminder = source as! EKReminder
         let due = reminder.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
@@ -166,7 +172,8 @@ final class Agenda: ObservableObject {
                     title: reminder.title ?? L("Senza titolo", "Untitled"), start: due, end: nil,
                     allDay: reminder.dueDateComponents?.hour == nil,
                     location: reminder.location ?? "", notes: reminder.notes ?? "",
-                    calendar: reminder.calendar?.title ?? "", color: color, done: reminder.isCompleted, link: nil)
+                    calendar: reminder.calendar?.title ?? "", color: color, done: reminder.isCompleted, link: nil,
+                    organizer: "", attendees: 0)
     }
 
     /// First video call address found in the event.
