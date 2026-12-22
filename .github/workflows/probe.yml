@@ -3,61 +3,37 @@ on:
   push:
     branches: ['claude/optimistic-ramanujan-gtrzs5']
 jobs:
-  notes:
-    strategy:
-      fail-fast: false
-      matrix: {os: [macos-15, macos-26]}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
-      - name: Notes script
-        run: |
-          python3 - <<'P'
-          import re,subprocess,json
-          subprocess.run('git fetch -q --depth=1 origin main',shell=True)
-          old=subprocess.check_output(['git','show','FETCH_HEAD:Sources/Notes.swift'],text=True)
-          s=open('Sources/Notes.swift').read()
-          js=re.search(r'static let script = """\n(.*?)\n    """',s,re.S).group(1)
-          def go(label,code,inp='{}',t=40):
-              try:
-                  r=subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',code],input=inp,capture_output=True,text=True,timeout=t)
-                  print('##',label,r.returncode,'OUT',r.stdout[:600],'ERR',r.stderr[:800],flush=True)
-              except subprocess.TimeoutExpired: print('##',label,'TIMEOUT',flush=True)
-          A="const app=Application('Notes');"
-          go('name',A+"app.name()")
-          go('accounts',A+"JSON.stringify(app.accounts.name())")
-          go('default',A+"app.defaultAccount().name()")
-          go('whose',A+"app.defaultAccount().folders.whose({name:'NotchDeck'})().length")
-          go('full empty',js,'{"creates":[],"deletes":[]}')
-          go('full empty again',js,'{"creates":[],"deletes":[]}')
-          go('ids',A+"JSON.stringify(app.defaultAccount().folders.whose({name:'NotchDeck'})()[0].notes.id())")
-          go('texts',A+"JSON.stringify(app.defaultAccount().folders.whose({name:'NotchDeck'})()[0].notes.plaintext())")
-          oldjs=re.search(r'static let script = """\n(.*?)\n    """',old,re.S).group(1)
-          go('OLD empty',oldjs,'{"creates":[],"deletes":[]}')
-          go('create',js,'{"creates":[{"key":"k","html":"<div>Hello</div><div>two</div>"}],"deletes":[]}')
-          go('read',js,'{"creates":[],"deletes":[]}')
-          P
-  build:
+  drive:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: bash build.sh
-      - name: Drive the quick tip
-        if: always()
+      - name: Drive
         run: |
-          mkdir shots; open build/NotchDeck.app; sleep 5
+          mkdir shots; open -a Notes; sleep 8; open build/NotchDeck.app; sleep 4
           cat > k.swift <<'S'
-          import CoreGraphics
-          import Foundation
+          import AppKit
           func key(_ c: CGKeyCode, _ f: CGEventFlags = []) { for d in [true,false] { let e=CGEvent(keyboardEventSource:nil,virtualKey:c,keyDown:d)!; e.flags=f; e.post(tap:.cghidEventTap); usleep(60000) } }
-          func text(_ s:String){ for ch in s { let u=Array(String(ch).utf16); for d in [true,false] { let e=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:d)!; e.keyboardSetUnicodeString(stringLength:u.count,unicodeString:u); e.post(tap:.cghidEventTap); usleep(20000) } } }
-          func shot(_ n:String){ let p=Process(); p.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture"); p.arguments=["-x","shots/\(n).png"]; try! p.run(); p.waitUntilExit() }
-          key(45,[.maskControl,.maskAlternate]); sleep(2); shot("1-open")
-          key(19,.maskCommand); usleep(300000); text("First note"); usleep(400000); shot("2-note"); key(36); usleep(300000); shot("3-saved"); sleep(3); shot("4-closed")
-          key(45,[.maskControl,.maskAlternate]); sleep(1); key(20,.maskCommand); usleep(300000); text("a jotting"); key(36); sleep(3)
-          key(45,[.maskControl,.maskAlternate]); sleep(1); key(53); sleep(1); shot("5-escaped")
+          func text(_ s:String){ for ch in s { let u=Array(String(ch).utf16); for d in [true,false] { let e=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:d)!; e.flags=[]; e.keyboardSetUnicodeString(stringLength:u.count,unicodeString:u); e.post(tap:.cghidEventTap); usleep(20000) } } }
+          var n=0
+          func shot(_ s:String){ n+=1; let p=Process(); p.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture"); p.arguments=["-x","shots/\(String(format:"%02d",n))-\(s).png"]; try! p.run(); p.waitUntilExit() }
+          func click(_ x:CGFloat,_ y:CGFloat){ for t in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] { CGEvent(mouseEventSource:nil,mouseType:t,mouseCursorPosition:CGPoint(x:x,y:y),mouseButton:.left)!.post(tap:.cghidEventTap); usleep(90000) } }
+          func prompts(_ up:CGFloat){ for _ in 0..<5 {
+            let w=CGWindowListCopyWindowInfo([.optionOnScreenOnly],kCGNullWindowID) as! [[String:Any]]
+            guard let d=w.first(where:{($0[kCGWindowOwnerName as String] as? String)=="UserNotificationCenter"}) else { return }
+            let b=CGRect(dictionaryRepresentation:d[kCGWindowBounds as String] as! CFDictionary)!
+            print("prompt",b); shot("prompt"); click(b.midX+b.width/4,b.maxY-up); sleep(2) } }
+          let hot:CGEventFlags=[.maskControl,.maskAlternate]
+          key(45,hot); sleep(4); prompts(64); shot("ready")
+          key(53); sleep(1); key(45,hot); sleep(1)
+          key(19,.maskCommand); usleep(400000); text("First note"); usleep(400000); shot("typed"); key(36); usleep(300000); shot("saved"); sleep(3)
+          prompts(64); sleep(6); shot("closed")
+          key(45,hot); sleep(1); key(20,.maskCommand); usleep(300000); text("a jotting"); key(36); sleep(8)
+          key(45,hot); sleep(1); key(20,.maskCommand); usleep(300000); text("second line"); key(36); sleep(8)
+          key(45,hot); sleep(1); key(18,.maskCommand); usleep(300000); text("a task"); key(36); sleep(1); shot("todo"); sleep(2)
+          key(45,hot); sleep(1); key(53); sleep(1); shot("escaped")
+          key(45,hot); sleep(1); click(367,461); sleep(12); shot("notes")
           S
           swiftc k.swift -o k && ./k
           echo '## NOTES'; cat "$HOME/Library/Application Support/NotchDeck/notes.json" || true
