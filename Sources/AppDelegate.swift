@@ -6,10 +6,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let model = Model()
     private var controller: PanelController!
     private var statusItem: StatusItem!
+    private var hotKey: HotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
         controller = PanelController(model: model)
+        hotKey = HotKey { [weak self] in self?.controller.toggleCapture() }
         let menu = NSMenu()
         menu.delegate = self
         statusItem = StatusItem(model: model, menu: menu)
@@ -44,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for line in lines { menu.addItem(withTitle: line.text, action: nil, keyEquivalent: "").isEnabled = false }
         if !lines.isEmpty { menu.addItem(.separator()) }
         add(menu, L("Apri il pannello", "Open panel"), #selector(openPanel))
+        let quick = add(menu, L("Aggiungi al volo", "Quick add"), #selector(quickAdd))
+        quick.keyEquivalent = "n"
+        quick.keyEquivalentModifierMask = [.control, .option]
         let login = add(menu, L("Apri all'avvio", "Open at login"), #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         add(menu, L("Controlla aggiornamenti…", "Check for updates…"), #selector(checkUpdates))
@@ -59,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openPanel() { controller.openFromMenu() }
+
+    @objc private func quickAdd() { controller.toggleCapture() }
 
     @objc private func checkUpdates() {
         controller.openFromMenu()
