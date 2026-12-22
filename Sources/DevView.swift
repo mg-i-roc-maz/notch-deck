@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Terminals, HostsSwap profiles and VPNs on one screen; the banner follows the VPN that is changing.
+/// Terminals, hosts profiles, VPNs and AI limits on one screen; the banner follows the VPN that is changing.
 struct DevView: View {
     @ObservedObject var terminals: Terminals
     @ObservedObject var hosts: Hosts
@@ -24,18 +24,28 @@ struct DevView: View {
                 LoginPane(name: name, color: color, typed: { vpn.loginDraft = $0 }) { vpn.editingLogin = nil }
                     .id(name)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else if let edit = hosts.editing {
+                HostsPane(hosts: hosts, edit: edit, color: color) { hosts.editing = nil }
+                    .id(edit)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             } else {
                 lists
             }
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.4), value: vpn.editingLogin)
-        .frame(height: 300, alignment: .top)
+        .animation(reduceMotion ? nil : .spring(duration: 0.4), value: hosts.editing)
+        // Taller than the other modules: two VPNs and five limits fit without scrolling.
+        .frame(height: 400, alignment: .top)
     }
 
     private var lists: some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                SectionLabel(L("TERMINALI", "TERMINALS"))
+                HStack {
+                    SectionLabel(L("TERMINALI", "TERMINALS"))
+                    Spacer()
+                    SmallButton(title: L("Nuovo", "New"), icon: "plus", color: color, help: L("Nuovo terminale", "New terminal")) { terminals.openNew() }
+                }
                 ScrollView {
                     LeadingStack(spacing: 2) {
                         if terminals.sessions.isEmpty { Muted(L("Nessun terminale aperto", "No open terminal")) }
@@ -44,35 +54,9 @@ struct DevView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 84)
+                .frame(height: 102)
                 if let notice = terminals.notice { Text(notice).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
-                Chip(title: L("+ Nuovo terminale", "+ New terminal")) { terminals.openNew() }
-                HStack {
-                    SectionLabel("HOSTSSWAP")
-                    Spacer()
-                    Button(L("Apri", "Open")) { hosts.openApp() }.buttonStyle(.link).font(.system(size: 11))
-                }
-                .padding(.top, 2)
-                if hosts.profiles.isEmpty { Muted(hosts.problem ?? L("Nessun profilo", "No profile")).lineLimit(1) }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(hosts.profiles) { profile in
-                            Button { hosts.toggle(profile) } label: {
-                                HStack(spacing: 5) {
-                                    if profile.active { Circle().fill(color).frame(width: 6, height: 6) }
-                                    Text(profile.name).lineLimit(1)
-                                }
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(profile.active ? color : .white)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(profile.active ? color.opacity(0.2) : Color.white.opacity(0.08), in: Capsule())
-                            }
-                            .buttonStyle(PressStyle())
-                            .accessibilityAddTraits(profile.active ? .isSelected : [])
-                        }
-                    }
-                }
-                if !hosts.profiles.isEmpty, let problem = hosts.problem { Muted(problem).lineLimit(1) }
+                hostsSection
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             VStack(alignment: .leading, spacing: 6) {
@@ -95,13 +79,67 @@ struct DevView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 56)
+                .frame(height: 104)
                 SectionLabel(L("LIMITI AI", "AI LIMITS"))
-                ScrollView { AILimits(limits: limits) }.frame(maxHeight: 96)
+                ScrollView { AILimits(limits: limits) }
             }
             .frame(width: 260)
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.4), value: vpn.connections.map { "\($0.id)\($0.state)" })
+    }
+
+    @ViewBuilder private var hostsSection: some View {
+        HStack(spacing: 6) {
+            SectionLabel("HOSTS")
+            Spacer()
+            SmallButton(title: L("Voce", "Entry"), icon: "plus", color: color,
+                        help: L("Aggiungi un indirizzo e un nome host", "Add an address and a host name")) { hosts.editing = .entry }
+            SmallButton(title: L("Profilo", "Profile"), icon: "plus", color: color,
+                        help: L("Nuovo profilo hosts", "New hosts profile")) { hosts.editing = .newProfile }
+        }
+        .padding(.top, 2)
+        ScrollView {
+            LeadingStack(spacing: 2) {
+                if hosts.profiles.isEmpty { Muted(L("Nessun profilo", "No profile")) }
+                ForEach(hosts.profiles) { hostsRow($0) }
+            }
+        }
+        .frame(maxHeight: .infinity)
+        if let problem = hosts.problem {
+            Text(problem).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2).help(problem)
+        } else if let notice = hosts.notice {
+            Text(notice).font(.system(size: 11)).foregroundStyle(color).lineLimit(1)
+        }
+        HStack(spacing: 6) {
+            SmallButton(title: L("Modifica file", "Edit file"), icon: "doc.text",
+                        help: L("Modifica le righe di sistema di /etc/hosts", "Edit the system lines of /etc/hosts")) { hosts.editing = .system }
+            SmallButton(title: L("Svuota DNS", "Flush DNS"), icon: "arrow.clockwise",
+                        help: L("Svuota la cache DNS del Mac", "Flush the Mac's DNS cache")) { hosts.flushDNS() }
+                .disabled(hosts.flushing).opacity(hosts.flushing ? 0.5 : 1)
+            Spacer()
+            if hosts.appInstalled {
+                SmallButton(title: "HostsSwap", icon: "arrow.up.forward.app", help: L("Apri HostsSwap", "Open HostsSwap")) { hosts.openApp() }
+            }
+        }
+    }
+
+    private func hostsRow(_ profile: HostProfile) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(profile.active ? color : Color.white.opacity(0.3)).frame(width: 7, height: 7).frame(width: 11, height: 11)
+            Text(profile.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 4)
+            Button { hosts.editing = .profile(profile.id) } label: {
+                Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Modifica o elimina", "Edit or delete"))
+            .accessibilityLabel(L("Modifica \(profile.name)", "Edit \(profile.name)"))
+            Toggle("", isOn: Binding(get: { profile.active }, set: { _ in hosts.toggle(profile) }))
+                .toggleStyle(.switch).controlSize(.mini).labelsHidden().tint(color)
+                .accessibilityLabel(profile.name)
+        }
+        .frame(height: 24)
     }
 
     /// A VPN changing, a missing permission, the VPNs connected, or the command running.
