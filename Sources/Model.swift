@@ -128,7 +128,7 @@ final class Model: ObservableObject {
         switch capture.kind {
         case .todo:
             guard tasks.add(text, due: nil) else {
-                capture.problem = agenda.remindersDenied ? L("Nessun accesso ai Promemoria", "No access to Reminders") : tasks.problem
+                capture.problem = tasks.problem
                 return
             }
         case .note:

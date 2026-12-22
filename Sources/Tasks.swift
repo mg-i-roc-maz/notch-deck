@@ -33,6 +33,10 @@ final class Tasks: ObservableObject {
     func add(_ title: String, due: Date?) -> Bool {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
+        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            problem = L("NotchDeck non ha accesso ai Promemoria", "NotchDeck has no access to Reminders")
+            return false
+        }
         guard let list = store.defaultCalendarForNewReminders() else {
             problem = L("Nessuna lista in Promemoria", "No list in Reminders")
             return false
