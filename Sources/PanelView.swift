@@ -75,9 +75,10 @@ struct PanelView: View {
         VStack(spacing: 10) {
             VStack(spacing: 10) {
                 content.frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
-                UpdateRow(updater: model.updater)
+                UpdateRow(updater: model.updater, capture: model.capture)
             }
             .padding(16)
+            .overlay(alignment: .bottomLeading) { CaptureTip(model: model, capture: model.capture).padding(12) }
             // The panel opens under the notch or menu bar, so it is a card with all corners rounded.
             .background(GlassShape(shape: RoundedRectangle(cornerRadius: 28), transparency: model.settings.transparency))
             // Dropping files anywhere on the panel puts them on the shelf.
@@ -356,9 +357,15 @@ extension GlassShape where S == Capsule {
 
 struct UpdateRow: View {
     @ObservedObject var updater: Updater
+    let capture: Capture
 
     var body: some View {
         HStack(spacing: 10) {
+            Button { capture.show() } label: {
+                Label(L("Aggiungi al volo", "Quick add"), systemImage: "plus.circle.fill").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L("Attività, nota o appunto", "Task, note or jotting") + " (\(HotKey.label))")
             switch updater.status {
             case .checking: Muted(L("Controllo aggiornamenti…", "Checking for updates…"))
             case .installing: Muted(L("Installazione dell'aggiornamento…", "Installing the update…"))

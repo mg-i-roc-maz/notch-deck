@@ -15,9 +15,10 @@ final class Model: ObservableObject {
     @Published var shown = false
     var draftInProgress: Bool { !draft.isEmpty }
     /// Keeps the panel open while a note or a VPN login is being written, files are being shared or a translation is on its way.
-    var keepOpen: Bool { draftInProgress || shelf.busy || languageTools.busy || vpn.loginDraft }
+    var keepOpen: Bool { draftInProgress || shelf.busy || languageTools.busy || vpn.loginDraft || (capture.open && !capture.text.isEmpty) }
 
     let settings = Settings()
+    let capture = Capture()
     let agenda = Agenda()
     let focus = FocusTimer()
     let system = SystemStats()
@@ -118,6 +119,26 @@ final class Model: ObservableObject {
     /// Asks for Reminders only when a module that shows them is on.
     private var needsReminders: Bool {
         [.calendar, .todo, .day].contains { settings.isOn($0) } || dashboard.current.slots.contains(.reminders)
+    }
+
+    /// Files what was written in the quick tip; it stays there if Reminders refuses it.
+    func saveCapture() {
+        let text = capture.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        switch capture.kind {
+        case .todo:
+            guard tasks.add(text, due: nil) else {
+                capture.problem = agenda.remindersDenied ? L("Nessun accesso ai Promemoria", "No access to Reminders") : tasks.problem
+                return
+            }
+        case .note:
+            notes.add(text)
+            notes.sync()
+        case .jot:
+            notes.jot(text)
+            notes.sync()
+        }
+        capture.saved()
     }
 
     func saveNote() {

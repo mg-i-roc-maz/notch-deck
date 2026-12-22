@@ -52,6 +52,7 @@ final class PanelController {
         // AirDrop, Mail and the file chooser are normal windows: they would open under a menu-level panel.
         Self.lower = { [weak self] busy in self?.busy = busy; self?.updateLevel() }
         model.shelf.onBusy = Self.lower
+        model.capture.onFinish = { [weak self] in self?.close() }
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.track() }
         }
@@ -156,6 +157,21 @@ final class PanelController {
         open(on: target)
     }
 
+    /// The shortcut: opens the panel on the quick tip, ready to type; pressed again it goes away.
+    func toggleCapture() {
+        if model.shown, model.capture.open { return model.capture.dismiss() }
+        let wasOpen = model.shown
+        if !wasOpen {
+            // The screen being worked on: the one under the pointer.
+            guard let target = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+            waitingForPointer = true
+            open(on: target)
+        }
+        panel.makeKey()
+        model.agenda.refresh()
+        model.capture.show(closesPanel: !wasOpen)
+    }
+
     private func open(on target: NSScreen) {
         screen = target
         insideSince = nil
@@ -173,6 +189,7 @@ final class PanelController {
         guard model.shown else { return }
         keepArea = nil
         model.shown = false
+        model.capture.open = false
         model.closed()
         closing = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))

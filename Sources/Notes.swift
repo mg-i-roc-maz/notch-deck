@@ -15,7 +15,30 @@ struct Note: Codable, Identifiable {
 
 struct RemoteNote: Decodable {
     let id: String
-    let text: String
+    /// Nil when the Notes app lists the note but does not give its text (a locked note).
+    let text: String?
+}
+
+/// Why the last sync did not go through.
+enum NotesProblem: Equatable {
+    /// macOS refused the Automation permission (-1743).
+    case denied
+    case noAnswer
+    case failed(String)
+
+    init(code: Int, message: String) {
+        // The number is not always there, and the text follows the system language.
+        self = code == -1743 || message.contains("-1743") ? .denied : code == -1712 ? .noAnswer
+            : .failed(code == 0 ? message : "\(message) (\(code))")
+    }
+
+    var text: String {
+        switch self {
+        case .denied: return L("macOS non consente a NotchDeck di usare Note", "macOS does not let NotchDeck use Notes")
+        case .noAnswer: return L("Note non ha risposto in tempo", "Notes did not answer in time")
+        case .failed(let message): return message
+        }
+    }
 }
 
 /// Notes kept in a JSON file in Application Support and synced with the "NotchDeck" folder of the Notes app.
@@ -23,11 +46,13 @@ struct RemoteNote: Decodable {
 final class Notes: ObservableObject {
     @Published private(set) var all: [Note] = []
     @Published var selected: UUID?
-    @Published private(set) var problem: String?
+    @Published private(set) var problem: NotesProblem?
     @Published private(set) var syncing = false
     private let file = supportFolder.appendingPathComponent("NotchDeck/notes.json")
     private var pending: DispatchWorkItem?
     private var lastSync = Date.distantPast
+    /// Something was added while a sync was running: run another one after it.
+    private var again = false
     /// Notes deleted here, still to be deleted in the Notes app.
     private var deletes: [String] = UserDefaults.standard.stringArray(forKey: "notesDeletes") ?? [] {
         didSet { UserDefaults.standard.set(deletes, forKey: "notesDeletes") }
@@ -53,6 +78,20 @@ final class Notes: ObservableObject {
         guard !line.isEmpty else { return }
         all.insert(Note(body: line), at: 0)
         save()
+    }
+
+    /// A line at the end of the "Jottings" note, which is created the first time.
+    func jot(_ text: String) {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        let title = L("Appunti", "Jottings")
+        if let index = all.firstIndex(where: { $0.title == title }) {
+            all[index].body += (all[index].body.hasSuffix("\n") ? "" : "\n") + line
+            all[index].updated = Date()
+            save()
+        } else {
+            add(title + "\n" + line)
+        }
     }
 
     func create() {
@@ -88,47 +127,52 @@ final class Notes: ObservableObject {
     }
 
     func syncIfDue() {
-        if Date().timeIntervalSince(lastSync) > 10 { sync() }
+        if !syncing, Date().timeIntervalSince(lastSync) > 10 { sync() }
     }
 
     /// Two passes: send deletions and new notes and read the folder, then send the edits made only here.
     func sync() {
-        guard !syncing else { return }
+        guard !syncing else { again = true; return }
+        again = false
         syncing = true
         lastSync = Date()
-        let creates = all.filter { $0.appleID == nil && !Notes.clean($0.body).isEmpty }
-            .map { ["key": $0.id.uuidString, "html": Notes.html($0.body)] }
+        let new = all.filter { $0.appleID == nil && !Notes.clean($0.body).isEmpty }
+        let creates = new.map { ["key": $0.id.uuidString, "html": Notes.html($0.body)] }
         let first: [String: Any] = ["creates": creates, "deletes": deletes]
         let sentDeletes = deletes
         Task {
-            guard let reply = await Notes.run(first) else { return fail() }
-            deletes.removeAll { sentDeletes.contains($0) }
+            let (answer, failure) = await Notes.run(first)
+            guard let reply = answer else { return fail(failure) }
+            // Notes created before an error keep their id, or the next sync would create them again.
+            defer { save() }
+            if failure == nil { deletes.removeAll { sentDeletes.contains($0) } }
             for (key, appleID) in reply.created {
                 if let index = all.firstIndex(where: { $0.id.uuidString == key }) {
                     all[index].appleID = appleID
-                    all[index].synced = Notes.clean(all[index].body)
+                    // The text that was sent: the note may have changed meanwhile.
+                    all[index].synced = new.first { $0.id == all[index].id }.map { Notes.clean($0.body) }
                 }
             }
-            let merged = Notes.merge(all, reply.notes)
+            guard let remote = reply.notes, failure == nil else { return fail(failure) }
+            let merged = Notes.merge(all, remote)
             all = merged.notes
             if selected.map({ id in !all.contains { $0.id == id } }) ?? true { selected = all.first?.id }
             let updates = all.filter { merged.push.contains($0.id) }
             if !updates.isEmpty {
                 let second: [String: Any] = ["updates": updates.map { ["id": $0.appleID ?? "", "html": Notes.html($0.body)] }]
-                guard await Notes.run(second) != nil else { return fail() }
+                if let failure = await Notes.run(second).failure { return fail(failure) }
                 for note in updates {
                     if let index = all.firstIndex(where: { $0.id == note.id }) { all[index].synced = Notes.clean(note.body) }
                 }
             }
             problem = nil
             syncing = false
-            save()
+            if again { sync() }
         }
     }
 
-    private func fail() {
-        problem = L("Note non raggiungibile: consenti l'accesso in Impostazioni di Sistema > Privacy > Automazione",
-                    "Cannot reach Notes: allow access in System Settings > Privacy > Automation")
+    private func fail(_ failure: NotesProblem?) {
+        problem = failure ?? .noAnswer
         syncing = false
     }
 
@@ -150,7 +194,9 @@ final class Notes: ObservableObject {
                 }
                 continue
             }
-            let theirs = clean(other.text)
+            // Its text cannot be read: leave it as it is here.
+            guard let text = other.text else { notes.append(note); continue }
+            let theirs = clean(text)
             if theirs == mine {
                 note.synced = mine
             } else if mine == note.synced {
@@ -168,7 +214,7 @@ final class Notes: ObservableObject {
         }
         let known = Set(local.compactMap(\.appleID))
         for other in remote where !known.contains(other.id) {
-            let text = clean(other.text)
+            guard let text = other.text.map(clean) else { continue }
             notes.insert(Note(body: text, appleID: other.id, synced: text), at: 0)
         }
         return (notes, push)
@@ -193,17 +239,24 @@ final class Notes: ObservableObject {
 
     private struct Reply: Decodable {
         let created: [String: String]
-        let notes: [RemoteNote]
+        let notes: [RemoteNote]?
+        let error: String?
+        let code: Int?
     }
 
     /// Runs the JavaScript for Automation script below in a background thread; the request goes on standard input.
-    nonisolated private static func run(_ request: [String: Any]) async -> Reply? {
+    nonisolated private static func run(_ request: [String: Any]) async -> (reply: Reply?, failure: NotesProblem?) {
         guard let data = try? JSONSerialization.data(withJSONObject: request),
-              let input = String(data: data, encoding: .utf8) else { return nil }
+              let input = String(data: data, encoding: .utf8) else { return (nil, .failed("JSON")) }
         return await Task.detached {
-            let result = runTool("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], timeout: 30, input: input)
-            guard result.status == 0 else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(result.output.utf8))
+            let result = runTool("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], timeout: 60, input: input, errors: true)
+            // The answer is one line; warnings from osascript may come before it.
+            let line = result.output.split(separator: "\n").last { $0.hasPrefix("{") }
+            if result.status == 0, let line, let reply = try? JSONDecoder().decode(Reply.self, from: Data(line.utf8)) {
+                return (reply, reply.error.map { NotesProblem(code: reply.code ?? 0, message: $0) })
+            }
+            let message = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (nil, message.isEmpty ? .noAnswer : NotesProblem(code: 0, message: message))
         }.value
     }
 
@@ -212,18 +265,27 @@ final class Notes: ObservableObject {
     function run() {
       const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
       const input = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js || '{}')
+      const created = {}
+      try {
       const app = Application('Notes')
       const account = app.defaultAccount()
       let folder = account.folders.whose({name: 'NotchDeck'})()[0]
       if (!folder) folder = app.make({new: 'folder', at: account, withProperties: {name: 'NotchDeck'}})
-      const created = {}
       for (const c of input.creates || []) {
         created[c.key] = app.make({new: 'note', at: folder, withProperties: {body: c.html}}).id()
       }
       for (const u of input.updates || []) { try { app.notes.byId(u.id).body = u.html } catch (e) {} }
       for (const id of input.deletes || []) { try { app.delete(app.notes.byId(id)) } catch (e) {} }
-      const ids = folder.notes.id(), texts = folder.notes.plaintext()
+      const ids = folder.notes.id()
+      let texts = []
+      // One note that cannot be read must not stop the others.
+      try { texts = folder.notes.plaintext() } catch (e) {
+        texts = ids.map(id => { try { return app.notes.byId(id).plaintext() } catch (e) { return null } })
+      }
       return JSON.stringify({created: created, notes: ids.map((id, i) => ({id: id, text: texts[i]}))})
+      } catch (e) {
+        return JSON.stringify({created: created, error: String(e.message || e), code: e.errorNumber || 0})
+      }
     }
     """
 }
@@ -296,7 +358,15 @@ struct NotesView: View {
     /// The note being written, how long it is and when it was saved.
     @ViewBuilder private var banner: some View {
         if let problem = notes.problem {
-            BannerCard(icon: "exclamationmark.triangle", color: .orange, title: L("Sincronizzazione con Note", "Syncing with Notes"), detail: problem) { EmptyView() }
+            BannerCard(icon: "exclamationmark.triangle", color: .orange, title: L("Sincronizzazione con Note", "Syncing with Notes"), detail: problem.text) {
+                if problem == .denied {
+                    Chip(title: L("Consenti", "Allow")) {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+                    }
+                }
+                Chip(title: L("Riprova", "Try again")) { notes.sync() }.disabled(notes.syncing)
+            }
+            .help(problem.text)
                 .frame(height: 52)
         } else if let id = notes.selected, let note = notes.all.first(where: { $0.id == id }) {
             let words = note.body.split { $0.isWhitespace || $0.isNewline }.count

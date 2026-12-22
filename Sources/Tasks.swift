@@ -29,18 +29,19 @@ final class Tasks: ObservableObject {
 
     private var store: EKEventStore { agenda.store }
 
-    func add(_ title: String, due: Date?) {
+    @discardableResult
+    func add(_ title: String, due: Date?) -> Bool {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return false }
         guard let list = store.defaultCalendarForNewReminders() else {
             problem = L("Nessuna lista in Promemoria", "No list in Reminders")
-            return
+            return false
         }
         let reminder = EKReminder(eventStore: store)
         reminder.title = text
         reminder.calendar = list
         if let due { reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due) }
-        save(reminder)
+        return save(reminder)
     }
 
     func toggle(_ item: Item) {
