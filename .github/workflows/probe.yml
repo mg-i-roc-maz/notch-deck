@@ -1,0 +1,33 @@
+name: Probe
+on:
+  push:
+    branches: ['claude/optimistic-ramanujan-gtrzs5']
+jobs:
+  notes:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Notes script
+        run: |
+          python3 - <<'P'
+          import re,subprocess,json
+          s=open('Sources/Notes.swift').read()
+          js=re.search(r'static let script = """\n(.*?)\n    """',s,re.S).group(1)
+          def go(label,code,inp='{}',t=60):
+              try:
+                  r=subprocess.run(['/usr/bin/osascript','-l','JavaScript','-e',code],input=inp,capture_output=True,text=True,timeout=t)
+                  print('##',label,r.returncode,'OUT',r.stdout[:600],'ERR',r.stderr[:800],flush=True)
+              except subprocess.TimeoutExpired: print('##',label,'TIMEOUT',flush=True)
+          A="const app=Application('Notes');"
+          go('name',A+"app.name()")
+          go('accounts',A+"JSON.stringify(app.accounts.name())")
+          go('default',A+"app.defaultAccount().name()")
+          go('whose',A+"app.defaultAccount().folders.whose({name:'NotchDeck'})().length")
+          go('full empty',js,'{"creates":[],"deletes":[]}')
+          go('full empty again',js,'{"creates":[],"deletes":[]}')
+          go('ids',A+"JSON.stringify(app.defaultAccount().folders.whose({name:'NotchDeck'})()[0].notes.id())")
+          go('texts',A+"JSON.stringify(app.defaultAccount().folders.whose({name:'NotchDeck'})()[0].notes.plaintext())")
+          go('create',js,'{"creates":[{"key":"k","html":"<div>Hello</div><div>two</div>"}],"deletes":[]}')
+          go('read',js,'{"creates":[],"deletes":[]}')
+          P
