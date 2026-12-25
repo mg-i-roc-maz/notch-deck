@@ -14,8 +14,9 @@ final class StatusItem {
 
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let model: Model
-    private let icon = InertImageView()
-    private let label = InertLabel(labelWithString: "")
+    // Plain views on purpose: see StatusIconView.
+    private let icon = StatusIconView()
+    private let label = StatusTextView(font: StatusItem.font)
     private var iconLeading: NSLayoutConstraint!
     private var timer: Timer?
     private var ticks = 0
@@ -41,13 +42,7 @@ final class StatusItem {
         if let button = item.button {
             button.setAccessibilityLabel("NotchDeck")
             icon.image = Self.appIcon()
-            icon.imageScaling = .scaleProportionallyUpOrDown
-            icon.wantsLayer = true
-            label.font = Self.font
-            label.textColor = .labelColor
-            label.lineBreakMode = .byClipping
             // The slide happens inside the label's own layer, so nothing spills outside it.
-            label.wantsLayer = true
             label.layer?.masksToBounds = true
             for view in [icon, label] as [NSView] {
                 view.translatesAutoresizingMaskIntoConstraints = false
@@ -148,7 +143,7 @@ final class StatusItem {
             }
             layer.add(transition, forKey: "turn")
         }
-        label.stringValue = text ?? ""
+        label.text = text ?? ""
         label.isHidden = text == nil
         button.toolTip = text.map { "NotchDeck: \($0)" } ?? "NotchDeck"
         button.setAccessibilityValue(text)
@@ -198,11 +193,71 @@ final class StatusItem {
     }
 }
 
-/// Lets clicks through to the status bar button underneath.
-final class InertLabel: NSTextField {
+/// The icon, drawn by a plain layer.
+/// Not an NSImageView, nor an NSTextField for the text: macOS mirrors the status item by drawing its views, and on macOS 27
+/// drawing those two marks the item as changed again, so it is redrawn without end and keeps a CPU core busy.
+final class StatusIconView: NSView {
+    var image: NSImage? { didSet { updateContents() } }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.contentsGravity = .resizeAspect
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Sharp on every display: the image is picked again when the scale changes.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateContents()
+    }
+
+    private func updateContents() {
+        let scale = window?.backingScaleFactor ?? 2
+        layer?.contentsScale = scale
+        layer?.contents = image?.layerContents(forContentsScale: scale)
+    }
+
+    /// Lets clicks through to the status bar button underneath.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-final class InertImageView: NSImageView {
+/// One line of text in the menu bar colour. A plain view for the same reason as StatusIconView.
+final class StatusTextView: NSView {
+    var text = "" {
+        didSet {
+            guard text != oldValue else { return }
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+    private let font: NSFont
+
+    init(font: NSFont) {
+        self.font = font
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Full strength, as a label shows it: labelColor drawn by hand is slightly see-through. Resolved while drawing, so it follows the menu bar.
+    private var line: NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor.withAlphaComponent(1)])
+    }
+
+    /// Only the height: the width comes from the status item.
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: ceil(font.ascender - font.descender + font.leading))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        line.draw(at: NSPoint(x: 0, y: (bounds.height - line.size().height) / 2))
+    }
+
+    /// Lets clicks through to the status bar button underneath.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
