@@ -3,7 +3,7 @@ import EventKit
 
 /// The sections of the panel, reached from the icon bar.
 enum Module: String, CaseIterable, Identifiable {
-    case today, calendar, todo, notes, language, shelf, day, health, screenTime, system, dev, settings
+    case today, calendar, todo, notes, language, shelf, clipboard, day, health, screenTime, system, dev, settings
     var id: String { rawValue }
 
     var icon: String {
@@ -14,6 +14,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .notes: return "note.text"
         case .language: return "translate"
         case .shelf: return "tray.and.arrow.down"
+        case .clipboard: return "list.clipboard"
         case .day: return "chart.bar.doc.horizontal"
         case .health: return "heart"
         case .screenTime: return "hourglass"
@@ -31,6 +32,8 @@ enum Module: String, CaseIterable, Identifiable {
         case .notes: return L("Note", "Notes")
         case .language: return L("Lingua", "Language")
         case .shelf: return "Shelf"
+        // Not "Appunti" in Italian: that is the name of the Jottings note.
+        case .clipboard: return "Clipboard"
         case .day: return L("Avanzamento giornata", "Day progress")
         case .health: return L("Salute", "Health")
         case .screenTime: return L("Tempo di utilizzo", "Screen time")
@@ -38,6 +41,70 @@ enum Module: String, CaseIterable, Identifiable {
         case .dev: return L("Sviluppo", "Develop")
         case .settings: return L("Impostazioni", "Settings")
         }
+    }
+}
+
+/// Sections kept behind one icon of the bar, each with its tab at the top of the panel.
+enum ModuleGroup: String, CaseIterable {
+    case agenda, utility, system
+
+    /// In the order of their tabs. Each can still be turned off on its own.
+    var modules: [Module] {
+        switch self {
+        case .agenda: return [.calendar, .todo, .day]
+        case .utility: return [.clipboard, .shelf]
+        case .system: return [.system, .screenTime]
+        }
+    }
+    var icon: String {
+        switch self {
+        case .agenda: return "calendar"
+        case .utility: return "wrench.and.screwdriver"
+        case .system: return Module.system.icon
+        }
+    }
+    var title: String {
+        switch self {
+        case .agenda: return "Agenda"
+        case .utility: return "Utility"
+        case .system: return Module.system.title
+        }
+    }
+    /// The name on a section's tab, where its own is long or the same as the group's.
+    static func tabTitle(_ module: Module) -> String {
+        switch module {
+        case .day: return L("Giornata", "Day")
+        case .system: return L("Risorse", "Resources")
+        default: return module.title
+        }
+    }
+
+    static func of(_ module: Module) -> ModuleGroup? { allCases.first { $0.modules.contains(module) } }
+}
+
+/// One icon of the bar: a section, or a group of them.
+struct BarTab: Identifiable {
+    let modules: [Module]
+    /// Nil also when only one section of the group is on: it gets its own icon back.
+    var group: ModuleGroup?
+
+    var id: String { group?.rawValue ?? modules[0].rawValue }
+    var icon: String { group?.icon ?? modules[0].icon }
+    var title: String { group?.title ?? modules[0].title }
+
+    /// The icons for these sections. A group stands where its first section would.
+    static func tabs(_ enabled: [Module]) -> [BarTab] {
+        var tabs: [BarTab] = []
+        for module in enabled {
+            guard let group = ModuleGroup.of(module) else {
+                tabs.append(BarTab(modules: [module]))
+                continue
+            }
+            let members = group.modules.filter(enabled.contains)
+            if members.count == 1 { tabs.append(BarTab(modules: members)) }
+            else if !tabs.contains(where: { $0.group == group }) { tabs.append(BarTab(modules: members, group: group)) }
+        }
+        return tabs
     }
 }
 
@@ -138,6 +205,11 @@ final class Settings: ObservableObject {
         }
         return minutes
     }
+    /// How many entries the clipboard history keeps, pinned ones aside.
+    @Published var clipLimit: Int = stored("clipLimit", 200) { didSet { store("clipLimit", clipLimit) } }
+    /// Choosing an entry also pastes it in the app in front.
+    @Published var clipPaste: Bool = stored("clipPaste", false) { didSet { store("clipPaste", clipPaste) } }
+    @Published var clipPaused: Bool = stored("clipPaused", false) { didSet { store("clipPaused", clipPaused) } }
     @Published var city: String = stored("city", "") { didSet { store("city", city) } }
     @Published var hideWidgetHeaders: Bool = stored("hideWidgetHeaders", false) { didSet { store("hideWidgetHeaders", hideWidgetHeaders) } }
     @Published var workStart: Int = stored("workStart", 9) { didSet { store("workStart", workStart) } }
@@ -145,6 +217,7 @@ final class Settings: ObservableObject {
 
     func isOn(_ module: Module) -> Bool { module == .settings || !disabled.contains(module.rawValue) }
     var enabled: [Module] { Module.allCases.filter(isOn) }
+    var tabs: [BarTab] { BarTab.tabs(enabled) }
 
     func set(_ module: Module, _ on: Bool) {
         guard module != .settings else { return }
@@ -235,6 +308,7 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                ClipboardSettings(settings: settings)
                 HealthSettings(settings: settings, health: health)
                 CalendarsCard(agenda: agenda)
             }
