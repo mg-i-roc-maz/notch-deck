@@ -6,8 +6,13 @@ final class Model: ObservableObject {
     @Published var module = Module(rawValue: UserDefaults.standard.string(forKey: "module") ?? "") ?? (UserDefaults.standard.string(forKey: "tab") == "dev" ? .dev : .today) {
         didSet {
             UserDefaults.standard.set(module.rawValue, forKey: "module")
+            if let group = ModuleGroup.of(module) { lastInGroup[group.rawValue] = module.rawValue }
             refresh()
         }
+    }
+    /// The section each group opens on: the last one used.
+    private var lastInGroup = UserDefaults.standard.dictionary(forKey: "lastInGroup") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(lastInGroup, forKey: "lastInGroup") }
     }
     @Published var draft = ""
     @Published var dropTargeted = false
@@ -63,6 +68,12 @@ final class Model: ObservableObject {
 
     /// The module on screen: the saved one, or the first enabled one if it was turned off.
     var current: Module { settings.isOn(module) ? module : settings.enabled.first ?? .settings }
+
+    /// The section an icon of the bar opens.
+    func target(_ tab: BarTab) -> Module {
+        let last = tab.group.flatMap { lastInGroup[$0.rawValue] }.flatMap(Module.init)
+        return tab.modules.first { $0 == last } ?? tab.modules[0]
+    }
 
     /// Data is refreshed only while the panel is on screen.
     func opened() {

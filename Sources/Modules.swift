@@ -44,6 +44,49 @@ enum Module: String, CaseIterable, Identifiable {
     }
 }
 
+/// Sections kept behind one icon of the bar, each with its tab at the top of the panel.
+enum ModuleGroup: String, CaseIterable {
+    case agenda, utility
+
+    /// In the order of their tabs. Each can still be turned off on its own.
+    var modules: [Module] {
+        switch self {
+        case .agenda: return [.calendar, .todo, .day]
+        case .utility: return [.clipboard, .shelf]
+        }
+    }
+    var icon: String { self == .agenda ? "calendar" : "wrench.and.screwdriver" }
+    var title: String { self == .agenda ? "Agenda" : "Utility" }
+
+    static func of(_ module: Module) -> ModuleGroup? { allCases.first { $0.modules.contains(module) } }
+}
+
+/// One icon of the bar: a section, or a group of them.
+struct BarTab: Identifiable {
+    let modules: [Module]
+    /// Nil also when only one section of the group is on: it gets its own icon back.
+    var group: ModuleGroup?
+
+    var id: String { group?.rawValue ?? modules[0].rawValue }
+    var icon: String { group?.icon ?? modules[0].icon }
+    var title: String { group?.title ?? modules[0].title }
+
+    /// The icons for these sections. A group stands where its first section would.
+    static func tabs(_ enabled: [Module]) -> [BarTab] {
+        var tabs: [BarTab] = []
+        for module in enabled {
+            guard let group = ModuleGroup.of(module) else {
+                tabs.append(BarTab(modules: [module]))
+                continue
+            }
+            let members = group.modules.filter(enabled.contains)
+            if members.count == 1 { tabs.append(BarTab(modules: members)) }
+            else if !tabs.contains(where: { $0.group == group }) { tabs.append(BarTab(modules: members, group: group)) }
+        }
+        return tabs
+    }
+}
+
 private func stored<T>(_ key: String, _ fallback: T) -> T { UserDefaults.standard.object(forKey: key) as? T ?? fallback }
 private func store(_ key: String, _ value: Any) { UserDefaults.standard.set(value, forKey: key) }
 
@@ -153,6 +196,7 @@ final class Settings: ObservableObject {
 
     func isOn(_ module: Module) -> Bool { module == .settings || !disabled.contains(module.rawValue) }
     var enabled: [Module] { Module.allCases.filter(isOn) }
+    var tabs: [BarTab] { BarTab.tabs(enabled) }
 
     func set(_ module: Module, _ on: Bool) {
         guard module != .settings else { return }

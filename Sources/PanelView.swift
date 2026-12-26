@@ -74,6 +74,9 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 10) {
             VStack(spacing: 10) {
+                if let tab = model.settings.tabs.first(where: { $0.modules.contains(model.current) }), tab.group != nil {
+                    GroupTabs(model: model, modules: tab.modules)
+                }
                 content.frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
                 UpdateRow(updater: model.updater, capture: model.capture)
             }
@@ -133,22 +136,23 @@ struct IconBar: View {
     @ObservedObject var model: Model
     @Namespace private var glass
     @State private var stretch = false
-    @State private var hovered: Module?
+    @State private var hovered: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
             Spacer(minLength: 0)
-            ForEach(model.settings.enabled) { module in
-                let selected = model.current == module
-                let hovering = hovered == module && !selected
-                Button { pick(module) } label: {
-                    Image(systemName: module.icon).font(.system(size: 15, weight: .medium))
+            ForEach(model.settings.tabs) { tab in
+                let selected = tab.modules.contains(model.current)
+                let module = selected ? model.current : model.target(tab)
+                let hovering = hovered == tab.id && !selected
+                Button { if !selected { pick(module) } } label: {
+                    Image(systemName: tab.icon).font(.system(size: 15, weight: .medium))
                         .foregroundStyle(selected ? module.color : Color.white.opacity(hovering ? 1 : 0.6))
                         .scaleEffect(reduceMotion ? 1 : selected ? 1.12 : hovering ? 1.06 : 1)
                         .offset(y: hovering && !reduceMotion ? -2 : 0)
                         // Fixed slots: with few modules the icons stay together in the middle instead of stretching.
-                        .frame(width: slot, height: 34)
+                        .frame(width: 56, height: 34)
                         .background {
                             if selected {
                                 GlassShape(strong: true, tint: module.color)
@@ -159,14 +163,16 @@ struct IconBar: View {
                             }
                         }
                         .overlay(alignment: .topTrailing) {
-                            if !selected { TabSignal(module: module, model: model).offset(x: -12, y: 4) }
+                            if !selected {
+                                HStack(spacing: 1) { ForEach(tab.modules) { TabSignal(module: $0, model: model) } }.offset(x: -12, y: 4)
+                            }
                         }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .overlay(alignment: .top) {
                     if hovering {
-                        Text(module.title)
+                        Text(tab.title)
                             .font(.system(size: 11, weight: .semibold)).foregroundStyle(module.color)
                             .fixedSize()
                             .padding(.horizontal, 10).padding(.vertical, 4)
@@ -179,10 +185,10 @@ struct IconBar: View {
                 }
                 .onHover { inside in
                     withAnimation(.spring(duration: 0.25)) {
-                        if inside { hovered = module } else if hovered == module { hovered = nil }
+                        if inside { hovered = tab.id } else if hovered == tab.id { hovered = nil }
                     }
                 }
-                .accessibilityLabel(module.title)
+                .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
@@ -190,11 +196,6 @@ struct IconBar: View {
         .padding(5)
         .background { GlassShape(strong: false, transparency: model.settings.transparency) }
         .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-    }
-
-    /// Narrower when all the sections are on, so the bar stays as wide as the panel.
-    private var slot: CGFloat {
-        min(56, (PanelController.width - 14) / CGFloat(max(model.settings.enabled.count, 1)) - 2)
     }
 
     private func pick(_ module: Module) {
@@ -208,6 +209,33 @@ struct IconBar: View {
         withAnimation(.easeOut(duration: 0.12)) { stretch = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.45)) { stretch = false }
+        }
+    }
+}
+
+/// The tabs over a section that shares its icon with others.
+private struct GroupTabs: View {
+    @ObservedObject var model: Model
+    let modules: [Module]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(modules) { module in
+                let selected = model.current == module
+                Button {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.3)) { model.module = module }
+                } label: {
+                    Label(module == .day ? L("Giornata", "Day") : module.title, systemImage: module.icon).font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selected ? module.color : .secondary)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(selected ? module.color.opacity(0.2) : Color.white.opacity(0.07), in: Capsule())
+                        .overlay(alignment: .topTrailing) { if !selected { TabSignal(module: module, model: model) } }
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
         }
     }
 }
