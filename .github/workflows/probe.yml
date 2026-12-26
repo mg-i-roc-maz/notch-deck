@@ -41,7 +41,7 @@ jobs:
           ensure(); sleep(5); ensure(); print("panel",panel()); shot("1-dashboard")
           func tab(_ i:Int){ prompts(); click(mid+CGFloat(i-2)*94,panel().maxY-74); sleep(2); prompts(); sleep(1); print("panel",i,panel()) }
           tab(1); shot("2-agenda"); tab(2); shot("3-health"); tab(3); shot("4-utility"); tab(4); shot("5-system")
-          click(mid,panel().minY+62-31+31); sleep(2); shot("6-system-middle"); tab(1); tab(4); shot("7-system-again")
+          click(mid,panel().minY+31); sleep(2); shot("6-system-middle"); tab(1); tab(4); shot("7-system-again")
           key(9,[.maskControl,.maskAlternate]); sleep(2); shot("8-shortcut")
           S
           swiftc k.swift -o k
