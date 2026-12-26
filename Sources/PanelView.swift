@@ -226,7 +226,7 @@ private struct GroupTabs: View {
                 Button {
                     withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.3)) { model.module = module }
                 } label: {
-                    Label(module == .day ? L("Giornata", "Day") : module.title, systemImage: module.icon).font(.system(size: 12, weight: .semibold))
+                    Label(ModuleGroup.tabTitle(module), systemImage: module.icon).font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(selected ? module.color : .secondary)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(selected ? module.color.opacity(0.2) : Color.white.opacity(0.07), in: Capsule())
