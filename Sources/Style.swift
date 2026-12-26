@@ -58,8 +58,6 @@ struct BannerCard<Trailing: View>: View {
     let color: Color
     var pulse = false
     var dashed = false
-    /// Glass: a pale veil with a light edge and a white icon, over coloured lights. Used on the dashboard.
-    var glass = false
     let title: String
     let detail: String
     @ViewBuilder var trailing: Trailing
@@ -68,13 +66,13 @@ struct BannerCard<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(glass ? Color.white : color)
+            Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(color)
                 .frame(width: 34, height: 34)
-                .background(glass ? Color.white.opacity(0.12) : color.opacity(0.2), in: RoundedRectangle(cornerRadius: 11))
+                .background(color.opacity(0.2), in: RoundedRectangle(cornerRadius: 11))
                 .scaleEffect(beat ? 1.07 : 1)
                 .shadow(color: color.opacity(beat ? 0.5 : 0), radius: beat ? 8 : 0)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: glass ? .bold : .semibold)).lineLimit(1)
+                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -82,16 +80,10 @@ struct BannerCard<Trailing: View>: View {
         }
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
-        .background {
-            if glass {
-                RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(pulse ? 0.1 : 0.07))
-            } else {
-                RoundedRectangle(cornerRadius: 16).fill(color.opacity(pulse ? 0.12 : 0.06))
-            }
-        }
+        .background(color.opacity(pulse ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(glass ? Color.white.opacity(0.14) : color.opacity(pulse || dashed ? 0.3 : 0), style: StrokeStyle(lineWidth: 1, dash: dashed ? [4, 3] : []))
+                .strokeBorder(color.opacity(pulse || dashed ? 0.3 : 0), style: StrokeStyle(lineWidth: 1, dash: dashed ? [4, 3] : []))
         }
         .onAppear { if pulse { start() } }
         .onChange(of: pulse) { _, on in if on { start() } else { beat = false } }
