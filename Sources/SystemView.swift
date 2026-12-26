@@ -1,17 +1,21 @@
 import SwiftUI
 
 /// CPU, memory and storage as three rings, live; the heaviest caches and the unused apps to move to the Trash;
+/// the apps that take the most memory, to quit;
 /// Docker's images, containers, volumes and build cache to prune, when Docker is installed.
 struct SystemView: View {
     @ObservedObject var system: SystemStats
     @ObservedObject var disk: DiskUsage
+    @ObservedObject var memory: MemoryUsage
     /// Which confirmation the banner is asking.
     @State private var confirming: Confirm?
-    /// Caches, unused apps or Docker, in the middle column.
+    /// The app the quit confirmation is about.
+    @State private var quitting: MemoryUser?
+    /// Caches, unused apps, memory or Docker, in the middle column.
     @State private var pane: Pane = .caches
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private enum Confirm { case move, apps, empty, docker }
-    private enum Pane { case caches, apps, docker }
+    private enum Confirm { case move, apps, empty, docker, quit, force }
+    private enum Pane { case caches, apps, memory, docker }
     private let color = Module.system.color
 
     var body: some View {
@@ -48,6 +52,7 @@ struct SystemView: View {
                     switch pane {
                     case .docker where disk.docker != nil: dockerPane
                     case .apps: appsPane
+                    case .memory: memoryPane
                     default: caches
                     }
                 }
@@ -73,6 +78,7 @@ struct SystemView: View {
             }
         }
         .frame(height: 300, alignment: .top)
+        .onDisappear { memory.watching = false }
     }
 
     private var busy: Bool { disk.scanning || disk.appsBusy }
@@ -81,7 +87,7 @@ struct SystemView: View {
     @ViewBuilder private var banner: some View {
         if let confirming {
             BannerSlot(key: "\(confirming)") {
-                BannerCard(icon: "trash", color: .orange, pulse: true, title: confirmTitle(confirming), detail: confirmDetail(confirming)) {
+                BannerCard(icon: confirming == .quit || confirming == .force ? "xmark.circle" : "trash", color: .orange, pulse: true, title: confirmTitle(confirming), detail: confirmDetail(confirming)) {
                     Chip(title: L("Annulla", "Cancel")) { self.confirming = nil }
                     Chip(title: confirmAction(confirming), color: .red.opacity(0.7)) {
                         self.confirming = nil
@@ -90,26 +96,32 @@ struct SystemView: View {
                         case .apps: disk.trashApps()
                         case .empty: disk.emptyTrash()
                         case .docker: disk.pruneDocker()
+                        case .quit, .force: if let quitting { memory.quit(quitting, force: confirming == .force) }
                         }
                     }
                 }
             }
-        } else if let warning {
+        } else if let warning, message.isEmpty || pane != .memory {
             BannerSlot(key: "warning") {
                 BannerCard(icon: "exclamationmark.triangle.fill", color: .orange, pulse: true, title: warning,
                            detail: L("Carico \(String(format: "%.2f", system.load)) · \(gigabytes(Int64(system.diskFree))) liberi",
-                                     "Load \(String(format: "%.2f", system.load)) · \(gigabytes(Int64(system.diskFree))) free")) { EmptyView() }
+                                     "Load \(String(format: "%.2f", system.load)) · \(gigabytes(Int64(system.diskFree))) free")) {
+                    if system.ram > 90 && pane != .memory { Chip(title: L("Chi la usa", "See what uses it")) { show(.memory) } }
+                }
             }
         } else {
-            BannerSlot(key: "ok" + disk.message) {
-                BannerCard(icon: "checkmark", color: color, title: disk.message.isEmpty ? L("Tutto regolare", "All good") : disk.message,
+            BannerSlot(key: "ok" + message) {
+                BannerCard(icon: "checkmark", color: color, title: message.isEmpty ? L("Tutto regolare", "All good") : message,
                            detail: L("Memoria \(gigabytes(Int64(system.ramUsed))) di \(gigabytes(Int64(system.ramTotal))) · \(gigabytes(Int64(system.diskFree))) liberi",
                                      "Memory \(gigabytes(Int64(system.ramUsed))) of \(gigabytes(Int64(system.ramTotal))) · \(gigabytes(Int64(system.diskFree))) free")) {
-                    if !disk.scanned { Chip(title: L("Analizza le cache", "Scan caches")) { disk.scan() } }
+                    if !disk.scanned && pane == .caches { Chip(title: L("Analizza le cache", "Scan caches")) { disk.scan() } }
                 }
             }
         }
     }
+
+    /// What the last action did, in the tab it belongs to.
+    private var message: String { pane == .memory ? memory.message : disk.message }
 
     private func confirmTitle(_ confirm: Confirm) -> String {
         switch confirm {
@@ -119,6 +131,8 @@ struct SystemView: View {
                       "Move \(disk.appsSelected.count) apps (\(gigabytes(disk.appsSelectedBytes))) to the Trash?")
         case .empty: return L("Svuotare il Cestino?", "Empty the Trash?")
         case .docker: return L("Liberare \(gigabytes(disk.dockerReclaimable)) con Docker?", "Free \(gigabytes(disk.dockerReclaimable)) with Docker?")
+        case .quit: return L("Chiudere \(quitting?.name ?? "")?", "Quit \(quitting?.name ?? "")?")
+        case .force: return L("Forzare la chiusura di \(quitting?.name ?? "")?", "Force \(quitting?.name ?? "") to quit?")
         }
     }
 
@@ -127,6 +141,8 @@ struct SystemView: View {
         case .move: return L("Le cache si ricreano quando servono", "Caches are rebuilt when needed")
         case .apps: return L("Documenti e impostazioni restano sul Mac", "Documents and settings stay on the Mac")
         case .empty: return L("Non si può annullare", "This cannot be undone")
+        case .quit: return L("Occupa \(gigabytes(quitting?.bytes ?? 0)). Se serve, chiederà di salvare", "It takes \(gigabytes(quitting?.bytes ?? 0)). It will ask to save if needed")
+        case .force: return L("Le modifiche non salvate andranno perse", "Unsaved changes will be lost")
         case .docker:
             let what = disk.dockerSelectedItems.map { dockerPruned($0.kind) }.joined(separator: ", ")
             let sentence = what.prefix(1).uppercased() + what.dropFirst()
@@ -139,6 +155,8 @@ struct SystemView: View {
         case .move, .apps: return L("Sposta", "Move")
         case .empty: return L("Svuota", "Empty")
         case .docker: return L("Libera", "Free")
+        case .quit: return L("Chiudi", "Quit")
+        case .force: return L("Forza", "Force")
         }
     }
 
@@ -220,24 +238,71 @@ struct SystemView: View {
         .help("\(used)\n\(app.url.path)")
     }
 
-    /// CACHE and APP, and DOCKER next to them when Docker is installed: the selected one is in the module colour.
+    /// The apps that take the most memory, heaviest first, each with its share and a button to quit it.
+    @ViewBuilder private var memoryPane: some View {
+        if !memory.loaded {
+            Muted(L("Lettura della memoria…", "Reading the memory…"))
+        } else {
+            ScrollView {
+                LeadingStack(spacing: 6) {
+                    ForEach(memory.users) { user in memoryRow(user) }
+                }
+            }
+        }
+    }
+
+    private func memoryRow(_ user: MemoryUser) -> some View {
+        let stuck = memory.stuck.contains(user.id)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(user.name).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(gigabytes(user.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                GrowBar(value: Double(user.bytes) / max(system.ramTotal, 1), color: .blue)
+            }
+            // The same width with and without the button, so the bars compare.
+            Group {
+                if user.canQuit {
+                    Button { quitting = user; confirming = stuck ? .force : .quit } label: {
+                        Text(stuck ? L("Forza", "Force") : L("Chiudi", "Quit")).font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(stuck ? Color.red.opacity(0.7) : chipColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(stuck ? L("Forza la chiusura di \(user.name)", "Force \(user.name) to quit") : L("Chiudi \(user.name)", "Quit \(user.name)"))
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 58, height: 22)
+        }
+        .help(user.canQuit ? user.id : L("Processo di sistema o strumento: non si chiude da qui", "A system process or a tool: it cannot be quit from here"))
+    }
+
+    /// CACHE, APP and MEMORIA, and DOCKER next to them when Docker is installed: the selected one is in the module colour.
     private var paneSwitch: some View {
         HStack(spacing: 10) {
             paneLabel(L("CACHE", "CACHES"), .caches)
             paneLabel(L("APP", "APPS"), .apps)
+            paneLabel(L("MEMORIA", "MEMORY"), .memory)
             if disk.docker != nil { paneLabel("DOCKER", .docker) }
             if busy || disk.dockerBusy { ProgressView().controlSize(.mini) }
         }
     }
 
+    private func show(_ target: Pane) {
+        pane = target
+        confirming = nil
+        memory.watching = target == .memory
+        if target == .docker && disk.dockerRunning != true { disk.scanDocker() }
+        if target == .apps && !disk.appsScanned { disk.scanApps() }
+    }
+
     private func paneLabel(_ text: String, _ target: Pane) -> some View {
         let on = pane == target
-        return Button {
-            pane = target
-            confirming = nil
-            if target == .docker && disk.dockerRunning != true { disk.scanDocker() }
-            if target == .apps && !disk.appsScanned { disk.scanApps() }
-        } label: {
+        return Button { show(target) } label: {
             Text(text).font(.system(size: 11, weight: .semibold)).tracking(0.6)
                 .foregroundStyle(on ? color : Color.secondary)
         }
