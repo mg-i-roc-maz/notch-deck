@@ -66,7 +66,7 @@ jobs:
           $D key 3; $D key 34; $D key 15; sleep 1; screencapture -x out/new-search.png
           $D key 36; sleep 1.5; echo "after 'fir' and Return: $(pbpaste)"; $D windows
           $D key 9 co; sleep 1.5; $D key 125; $D key 125; sleep 1; screencapture -x out/new-down.png; $D key 53; sleep 1.5; echo "after Esc"; $D windows
-          for m in calendar day system screenTime; do
+          for m in calendar day; do
             defaults write it.rocco.notchdeck module $m; pkill -x NotchDeck; sleep 1
             build/NotchDeck.app/Contents/MacOS/NotchDeck & sleep 4
             $D move 512 400; sleep 1; $D move 512 1; sleep 3; screencapture -x out/$m.png; $D move 100 700; sleep 1
