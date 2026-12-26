@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// CPU, memory and storage as three rings, live; the heaviest caches to move to the Trash;
+/// CPU, memory and storage as three rings, live; the heaviest caches and the unused apps to move to the Trash;
 /// Docker's images, containers, volumes and build cache to prune, when Docker is installed.
 struct SystemView: View {
     @ObservedObject var system: SystemStats
     @ObservedObject var disk: DiskUsage
     /// Which confirmation the banner is asking.
     @State private var confirming: Confirm?
-    /// Caches or Docker, in the middle column.
+    /// Caches, unused apps or Docker, in the middle column.
     @State private var pane: Pane = .caches
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private enum Confirm { case move, empty, docker }
-    private enum Pane { case caches, docker }
+    private enum Confirm { case move, apps, empty, docker }
+    private enum Pane { case caches, apps, docker }
     private let color = Module.system.color
 
     var body: some View {
@@ -45,18 +45,28 @@ struct SystemView: View {
                 .frame(width: 130)
                 VStack(alignment: .leading, spacing: 6) {
                     paneSwitch
-                    if pane == .docker && disk.docker != nil { dockerPane } else { caches }
+                    switch pane {
+                    case .docker where disk.docker != nil: dockerPane
+                    case .apps: appsPane
+                    default: caches
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
-                    StatTile(value: disk.scanning ? "…" : "↻", title: L("Analizza", "Scan"), color: .white) { disk.scan() }
-                        .frame(height: 60).disabled(disk.scanning)
-                    StatTile(value: disk.selected.isEmpty ? "—" : gigabytes(disk.selectedBytes), title: L("Sposta", "Move"), color: color,
-                             selected: confirming == .move) { if !disk.selected.isEmpty { confirming = .move } }
-                        .frame(height: 60).disabled(disk.selected.isEmpty || disk.scanning)
+                    StatTile(value: busy ? "…" : "↻", title: L("Analizza", "Scan"), color: .white) { disk.scan() }
+                        .frame(height: 60).disabled(busy)
+                    if pane == .apps {
+                        StatTile(value: disk.appsSelected.isEmpty ? "—" : gigabytes(disk.appsSelectedBytes), title: L("Sposta", "Move"), color: color,
+                                 selected: confirming == .apps) { if !disk.appsSelected.isEmpty { confirming = .apps } }
+                            .frame(height: 60).disabled(disk.appsSelected.isEmpty || busy)
+                    } else {
+                        StatTile(value: disk.selected.isEmpty ? "—" : gigabytes(disk.selectedBytes), title: L("Sposta", "Move"), color: color,
+                                 selected: confirming == .move) { if !disk.selected.isEmpty { confirming = .move } }
+                            .frame(height: 60).disabled(disk.selected.isEmpty || busy)
+                    }
                     StatTile(value: disk.trashCount.map { "\($0)" } ?? "—", title: L("Svuota Cestino", "Empty Trash"), color: .orange,
                              selected: confirming == .empty) { if (disk.trashCount ?? 0) > 0 { confirming = .empty } }
-                        .frame(height: 60).disabled(disk.trashCount == 0 || disk.scanning)
+                        .frame(height: 60).disabled(disk.trashCount == 0 || busy)
                     StatTile(value: String(format: "%.2f", system.load), title: L("Carico", "Load"), color: .green).frame(height: 60)
                 }
                 .frame(width: 150)
@@ -64,6 +74,8 @@ struct SystemView: View {
         }
         .frame(height: 300, alignment: .top)
     }
+
+    private var busy: Bool { disk.scanning || disk.appsBusy }
 
     /// A confirmation, a warning above 90%, or all clear.
     @ViewBuilder private var banner: some View {
@@ -75,6 +87,7 @@ struct SystemView: View {
                         self.confirming = nil
                         switch confirming {
                         case .move: disk.trashSelected()
+                        case .apps: disk.trashApps()
                         case .empty: disk.emptyTrash()
                         case .docker: disk.pruneDocker()
                         }
@@ -102,6 +115,8 @@ struct SystemView: View {
         switch confirm {
         case .move: return L("Spostare \(disk.selected.count) elementi (\(gigabytes(disk.selectedBytes))) nel Cestino?",
                       "Move \(disk.selected.count) items (\(gigabytes(disk.selectedBytes))) to the Trash?")
+        case .apps: return L("Spostare \(disk.appsSelected.count) app (\(gigabytes(disk.appsSelectedBytes))) nel Cestino?",
+                      "Move \(disk.appsSelected.count) apps (\(gigabytes(disk.appsSelectedBytes))) to the Trash?")
         case .empty: return L("Svuotare il Cestino?", "Empty the Trash?")
         case .docker: return L("Liberare \(gigabytes(disk.dockerReclaimable)) con Docker?", "Free \(gigabytes(disk.dockerReclaimable)) with Docker?")
         }
@@ -110,6 +125,7 @@ struct SystemView: View {
     private func confirmDetail(_ confirm: Confirm) -> String {
         switch confirm {
         case .move: return L("Le cache si ricreano quando servono", "Caches are rebuilt when needed")
+        case .apps: return L("Documenti e impostazioni restano sul Mac", "Documents and settings stay on the Mac")
         case .empty: return L("Non si può annullare", "This cannot be undone")
         case .docker:
             let what = disk.dockerSelectedItems.map { dockerPruned($0.kind) }.joined(separator: ", ")
@@ -120,7 +136,7 @@ struct SystemView: View {
 
     private func confirmAction(_ confirm: Confirm) -> String {
         switch confirm {
-        case .move: return L("Sposta", "Move")
+        case .move, .apps: return L("Sposta", "Move")
         case .empty: return L("Svuota", "Empty")
         case .docker: return L("Libera", "Free")
         }
@@ -153,21 +169,74 @@ struct SystemView: View {
         }
     }
 
-    /// CACHE, and DOCKER next to it when Docker is installed: the selected one is in the module colour.
+    /// The apps not opened for the chosen months, the longest unused first.
+    @ViewBuilder private var appsPane: some View {
+        HStack(spacing: 6) {
+            Muted(L("Non aperte da mesi:", "Months unopened:")).lineLimit(1)
+            ForEach(UnusedApps.months, id: \.self) { months in
+                Button { disk.appMonths = months; confirming = nil } label: {
+                    Text("\(months)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(disk.appMonths == months ? color.opacity(0.3) : chipColor, in: Capsule())
+                }
+                .buttonStyle(.plain).disabled(disk.appsBusy)
+                .accessibilityLabel(L("\(months) mesi", "\(months) months"))
+                .accessibilityAddTraits(disk.appMonths == months ? .isSelected : [])
+            }
+        }
+        if !disk.appsScanned {
+            Muted(L("Ricerca delle app non usate…", "Looking for unused apps…"))
+        } else {
+            let apps = disk.unusedApps
+            ScrollView {
+                LeadingStack(spacing: 4) {
+                    if apps.isEmpty { Muted(L("Nessuna app inutilizzata", "No unused apps")) }
+                    ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in appRow(app).arrive(index) }
+                }
+            }
+            if !disk.appsSelected.isEmpty {
+                GrowBar(value: Double(disk.appsSelectedBytes) / Double(max(apps.reduce(Int64(0)) { $0 + $1.size }, 1)), color: color)
+                Muted(L("\(gigabytes(disk.appsSelectedBytes)) selezionati", "\(gigabytes(disk.appsSelectedBytes)) selected"))
+            }
+        }
+    }
+
+    private func appRow(_ app: UnusedApp) -> some View {
+        let date = app.since.formatted(date: .abbreviated, time: .omitted)
+        let used = app.opened ? L("Aperta l'ultima volta il \(date)", "Last opened \(date)")
+                              : L("Nessuna apertura registrata, installata il \(date)", "No record of it being opened, installed \(date)")
+        return HStack(spacing: 8) {
+            Toggle("", isOn: Binding(
+                get: { disk.appsSelected.contains(app.id) },
+                set: { on in if on { disk.appsSelected.insert(app.id) } else { disk.appsSelected.remove(app.id) }; confirming = nil }))
+                .toggleStyle(.checkbox).labelsHidden().tint(color).disabled(disk.appsBusy)
+                .accessibilityLabel("\(app.name). \(used)")
+            Text(app.name).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+            Spacer()
+            Text((app.opened ? "" : "? ") + app.since.formatted(.dateTime.month(.abbreviated).year()))
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            Text(gigabytes(app.size)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+        }
+        .help("\(used)\n\(app.url.path)")
+    }
+
+    /// CACHE and APP, and DOCKER next to them when Docker is installed: the selected one is in the module colour.
     private var paneSwitch: some View {
         HStack(spacing: 10) {
             paneLabel(L("CACHE", "CACHES"), .caches)
+            paneLabel(L("APP", "APPS"), .apps)
             if disk.docker != nil { paneLabel("DOCKER", .docker) }
-            if disk.scanning || disk.dockerBusy { ProgressView().controlSize(.mini) }
+            if busy || disk.dockerBusy { ProgressView().controlSize(.mini) }
         }
     }
 
     private func paneLabel(_ text: String, _ target: Pane) -> some View {
-        let on = pane == target || disk.docker == nil
+        let on = pane == target
         return Button {
             pane = target
             confirming = nil
             if target == .docker && disk.dockerRunning != true { disk.scanDocker() }
+            if target == .apps && !disk.appsScanned { disk.scanApps() }
         } label: {
             Text(text).font(.system(size: 11, weight: .semibold)).tracking(0.6)
                 .foregroundStyle(on ? color : Color.secondary)
