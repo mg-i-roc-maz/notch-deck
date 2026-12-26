@@ -53,7 +53,9 @@ final class PanelController {
         Self.lower = { [weak self] busy in self?.busy = busy; self?.updateLevel() }
         model.shelf.onBusy = Self.lower
         model.capture.onFinish = { [weak self] in self?.close() }
-        model.clipboard.onFinish = { [weak self] paste in self?.close(then: paste ? Clipboard.paste : nil) }
+        model.clipboard.onFinish = { [weak self] paste in
+            if paste { self?.close { Clipboard.paste() } } else { self?.close() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.track() }
         }
@@ -201,7 +203,7 @@ final class PanelController {
     }
 
     /// - then: runs once the panel is gone and the keyboard is back to the app in front.
-    private func close(then finish: (() -> Void)? = nil) {
+    private func close(then finish: (@MainActor () -> Void)? = nil) {
         guard model.shown else { return }
         keepArea = nil
         model.shown = false
