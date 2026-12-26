@@ -46,17 +46,38 @@ enum Module: String, CaseIterable, Identifiable {
 
 /// Sections kept behind one icon of the bar, each with its tab at the top of the panel.
 enum ModuleGroup: String, CaseIterable {
-    case agenda, utility
+    case agenda, utility, system
 
     /// In the order of their tabs. Each can still be turned off on its own.
     var modules: [Module] {
         switch self {
         case .agenda: return [.calendar, .todo, .day]
         case .utility: return [.clipboard, .shelf]
+        case .system: return [.system, .screenTime]
         }
     }
-    var icon: String { self == .agenda ? "calendar" : "wrench.and.screwdriver" }
-    var title: String { self == .agenda ? "Agenda" : "Utility" }
+    var icon: String {
+        switch self {
+        case .agenda: return "calendar"
+        case .utility: return "wrench.and.screwdriver"
+        case .system: return Module.system.icon
+        }
+    }
+    var title: String {
+        switch self {
+        case .agenda: return "Agenda"
+        case .utility: return "Utility"
+        case .system: return Module.system.title
+        }
+    }
+    /// The name on a section's tab, where its own is long or the same as the group's.
+    static func tabTitle(_ module: Module) -> String {
+        switch module {
+        case .day: return L("Giornata", "Day")
+        case .system: return L("Risorse", "Resources")
+        default: return module.title
+        }
+    }
 
     static func of(_ module: Module) -> ModuleGroup? { allCases.first { $0.modules.contains(module) } }
 }
