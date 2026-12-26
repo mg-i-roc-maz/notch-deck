@@ -41,6 +41,7 @@ final class Model: ObservableObject {
     lazy var weather = Weather(settings: settings)
     lazy var tasks = Tasks(agenda: agenda, settings: settings)
     lazy var health = Health(settings: settings, agenda: agenda)
+    lazy var clipboard = Clipboard(settings: settings)
     lazy var screenTime = ScreenTime(settings: settings)
 
     private var timer: Timer?
@@ -50,6 +51,7 @@ final class Model: ObservableObject {
     init() {
         _ = health // starts the break and eye timers at launch
         _ = screenTime
+        _ = clipboard // records what is copied from launch
         // Settings changes redraw the panel, which observes the model.
         watch = settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         // The calendar and Mail accounts follow the current profile.
@@ -86,6 +88,7 @@ final class Model: ObservableObject {
     func closed() {
         timer?.invalidate()
         timer = nil
+        clipboard.reset()
         notes.save()
         if current == .notes { notes.sync() }
     }
@@ -121,7 +124,7 @@ final class Model: ObservableObject {
             limits.refresh()
         case .notes:
             notes.syncIfDue()
-        case .shelf, .language, .health, .screenTime, .settings:
+        case .shelf, .clipboard, .language, .health, .screenTime, .settings:
             break
         }
     }

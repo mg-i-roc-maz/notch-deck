@@ -3,7 +3,7 @@ import EventKit
 
 /// The sections of the panel, grouped in the tabs of the bar at the bottom.
 enum Module: String, CaseIterable, Identifiable {
-    case today, calendar, todo, notes, language, shelf, day, health, screenTime, system, dev, settings
+    case today, calendar, todo, notes, language, shelf, clipboard, day, health, screenTime, system, dev, settings
     var id: String { rawValue }
 
     var icon: String {
@@ -14,6 +14,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .notes: return "note.text"
         case .language: return "translate"
         case .shelf: return "tray.and.arrow.down"
+        case .clipboard: return "list.clipboard"
         case .day: return "chart.bar.doc.horizontal"
         case .health: return "heart"
         case .screenTime: return "hourglass"
@@ -31,6 +32,8 @@ enum Module: String, CaseIterable, Identifiable {
         case .notes: return L("Note", "Notes")
         case .language: return L("Lingua", "Language")
         case .shelf: return "Shelf"
+        // Not "Appunti" in Italian: that is the name of the Jottings note.
+        case .clipboard: return "Clipboard"
         case .day: return L("Avanzamento giornata", "Day progress")
         case .health: return L("Salute", "Health")
         case .screenTime: return L("Tempo di utilizzo", "Screen time")
@@ -43,16 +46,16 @@ enum Module: String, CaseIterable, Identifiable {
 
 /// The tabs at the bottom of the panel: five places, each with the sections that belong together.
 enum PanelTab: String, CaseIterable, Identifiable {
-    case dashboard, agenda, health, tools, mac
+    case dashboard, agenda, health, utility, system
     var id: String { rawValue }
 
     var sections: [Module] {
         switch self {
-        case .dashboard: return [.today, .day]
-        case .agenda: return [.calendar, .todo, .notes]
-        case .health: return [.health, .screenTime]
-        case .tools: return [.shelf, .language]
-        case .mac: return [.system, .dev]
+        case .dashboard: return [.today]
+        case .agenda: return [.calendar, .todo, .notes, .day]
+        case .health: return [.health]
+        case .utility: return [.clipboard, .shelf, .language]
+        case .system: return [.system, .screenTime, .dev]
         }
     }
 
@@ -61,8 +64,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .dashboard: return "square.grid.2x2"
         case .agenda: return "calendar"
         case .health: return "heart"
-        case .tools: return "tray.and.arrow.down"
-        case .mac: return "laptopcomputer"
+        case .utility: return "wrench.and.screwdriver"
+        case .system: return Module.system.icon
         }
     }
 
@@ -71,8 +74,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .dashboard: return "Dashboard"
         case .agenda: return "Agenda"
         case .health: return L("Salute", "Health")
-        case .tools: return L("Strumenti", "Tools")
-        case .mac: return "Mac"
+        case .utility: return "Utility"
+        case .system: return Module.system.title
         }
     }
 }
@@ -80,6 +83,15 @@ enum PanelTab: String, CaseIterable, Identifiable {
 extension Module {
     /// The tab the section is in; Settings has none, it opens from the gear.
     var tab: PanelTab? { PanelTab.allCases.first { $0.sections.contains(self) } }
+
+    /// The name next to the other sections of the tab, where its own is long or the same as the tab's.
+    var shortTitle: String {
+        switch self {
+        case .day: return L("Giornata", "Day")
+        case .system: return L("Risorse", "Resources")
+        default: return title
+        }
+    }
 }
 
 private func stored<T>(_ key: String, _ fallback: T) -> T { UserDefaults.standard.object(forKey: key) as? T ?? fallback }
@@ -179,6 +191,11 @@ final class Settings: ObservableObject {
         }
         return minutes
     }
+    /// How many entries the clipboard history keeps, pinned ones aside.
+    @Published var clipLimit: Int = stored("clipLimit", 200) { didSet { store("clipLimit", clipLimit) } }
+    /// Choosing an entry also pastes it in the app in front.
+    @Published var clipPaste: Bool = stored("clipPaste", false) { didSet { store("clipPaste", clipPaste) } }
+    @Published var clipPaused: Bool = stored("clipPaused", false) { didSet { store("clipPaused", clipPaused) } }
     @Published var city: String = stored("city", "") { didSet { store("city", city) } }
     @Published var hideWidgetHeaders: Bool = stored("hideWidgetHeaders", false) { didSet { store("hideWidgetHeaders", hideWidgetHeaders) } }
     @Published var workStart: Int = stored("workStart", 9) { didSet { store("workStart", workStart) } }
@@ -279,6 +296,7 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                ClipboardSettings(settings: settings)
                 HealthSettings(settings: settings, health: health)
                 CalendarsCard(agenda: agenda)
             }

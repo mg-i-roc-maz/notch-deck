@@ -118,6 +118,7 @@ struct PanelView: View {
         case .notes: NotesView(notes: model.notes)
         case .language: LanguageView(tools: model.languageTools)
         case .shelf: ShelfView(shelf: model.shelf, targeted: model.dropTargeted)
+        case .clipboard: ClipboardView(clipboard: model.clipboard, settings: model.settings, capture: model.capture)
         case .day: DayProgressView(agenda: model.agenda, tasks: model.tasks, settings: model.settings)
         case .health: HealthView(health: model.health, settings: model.settings)
         case .screenTime: ScreenTimeView(screenTime: model.screenTime)
@@ -162,7 +163,7 @@ private struct SectionBar: View {
             withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.3)) { model.module = section }
         } label: {
             HStack(spacing: 8) {
-                Text(section.title).font(.system(size: 13, weight: selected ? .semibold : .regular)).lineLimit(1)
+                Text(section.shortTitle).font(.system(size: 13, weight: selected ? .semibold : .regular)).lineLimit(1)
                 if !selected { TabSignal(module: section, model: model) }
             }
             .padding(.horizontal, 14).frame(height: 26)
@@ -201,7 +202,8 @@ struct TabBar: View {
                     .frame(width: 92, height: 46)
                     .background {
                         if selected {
-                            GlassShape(strong: true, tint: .accentColor)
+                            // Not tinted glass: it loses its colour until the panel is clicked.
+                            Capsule().fill(Color.accentColor.opacity(0.6))
                                 .scaleEffect(x: stretch ? 1.15 : 1, y: stretch ? 0.88 : 1)
                                 .matchedGeometryEffect(id: "selection", in: glass)
                         } else if hovering {
