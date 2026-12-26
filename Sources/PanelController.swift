@@ -53,6 +53,7 @@ final class PanelController {
         Self.lower = { [weak self] busy in self?.busy = busy; self?.updateLevel() }
         model.shelf.onBusy = Self.lower
         model.capture.onFinish = { [weak self] in self?.close() }
+        model.clipboard.onFinish = { [weak self] paste in self?.close(then: paste ? Clipboard.paste : nil) }
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.track() }
         }
@@ -172,6 +173,20 @@ final class PanelController {
         model.capture.show(closesPanel: !wasOpen)
     }
 
+    /// The shortcut: opens the panel on the clipboard history, ready to search; pressed again it goes away.
+    func toggleClipboard() {
+        if model.shown, model.current == .clipboard, model.clipboard.fromShortcut { return close() }
+        if !model.shown {
+            guard let target = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+            waitingForPointer = true
+            open(on: target)
+        }
+        model.capture.open = false
+        model.module = .clipboard
+        panel.makeKey()
+        model.clipboard.show()
+    }
+
     private func open(on target: NSScreen) {
         screen = target
         insideSince = nil
@@ -185,7 +200,8 @@ final class PanelController {
         DispatchQueue.main.async { self.model.shown = true }
     }
 
-    private func close() {
+    /// - then: runs once the panel is gone and the keyboard is back to the app in front.
+    private func close(then finish: (() -> Void)? = nil) {
         guard model.shown else { return }
         keepArea = nil
         model.shown = false
@@ -195,6 +211,9 @@ final class PanelController {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             self?.panel.orderOut(nil)
+            guard let finish else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            finish()
         }
     }
 

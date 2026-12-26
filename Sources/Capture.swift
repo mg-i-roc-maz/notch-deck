@@ -144,24 +144,46 @@ struct CaptureTip: View {
     }
 }
 
-/// ⌃⌥N from any app. A Carbon hot key needs no Accessibility permission, unlike a global event monitor.
+/// A shortcut that works from any app. A Carbon hot key needs no Accessibility permission, unlike a global event monitor.
 @MainActor
 final class HotKey {
     static let label = "⌃⌥N"
-    private var key: EventHotKeyRef?
-    private let action: () -> Void
-
-    init(action: @escaping () -> Void) {
-        self.action = action
+    private static var actions: [UInt32: () -> Void] = [:]
+    /// One handler for every key, told apart by their id: macOS refuses the same one twice.
+    private static let handler: Void = {
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         // Lives as long as the app, so the handler is never removed.
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
-            let owner = Unmanaged<HotKey>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { owner.action() }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var key = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                    MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr else { return OSStatus(eventNotHandledErr) }
+            MainActor.assumeIsolated { HotKey.actions[key.id]?() }
             return noErr
-        }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), nil)
-        RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x4E44_434B, id: 1),
-                            GetApplicationEventTarget(), 0, &key)
+        }, 1, &pressed, nil, nil)
+    }()
+
+    private var key: EventHotKeyRef?
+    private let code: Int
+    private let id: UInt32
+    /// Off, the shortcut is free for other apps.
+    var enabled = false {
+        didSet {
+            guard enabled != oldValue else { return }
+            if enabled {
+                RegisterEventHotKey(UInt32(code), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x4E44_434B, id: id),
+                                    GetApplicationEventTarget(), 0, &key)
+            } else if let key {
+                UnregisterEventHotKey(key)
+                self.key = nil
+            }
+        }
+    }
+
+    /// Control and Option with the key of this code.
+    init(_ code: Int, id: UInt32, action: @escaping () -> Void) {
+        self.code = code
+        self.id = id
+        _ = Self.handler
+        Self.actions[id] = action
     }
 }

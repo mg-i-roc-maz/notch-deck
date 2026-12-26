@@ -13,6 +13,7 @@ extension Module {
         case .notes: return .yellow
         case .language: return .pink
         case .shelf: return .brown
+        case .clipboard: return .cyan
         case .day: return .indigo
         case .health: return .green
         case .screenTime: return .purple

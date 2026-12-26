@@ -116,6 +116,7 @@ struct PanelView: View {
         case .notes: NotesView(notes: model.notes)
         case .language: LanguageView(tools: model.languageTools)
         case .shelf: ShelfView(shelf: model.shelf, targeted: model.dropTargeted)
+        case .clipboard: ClipboardView(clipboard: model.clipboard, settings: model.settings, capture: model.capture)
         case .day: DayProgressView(agenda: model.agenda, tasks: model.tasks, settings: model.settings)
         case .health: HealthView(health: model.health, settings: model.settings)
         case .screenTime: ScreenTimeView(screenTime: model.screenTime)
@@ -147,7 +148,7 @@ struct IconBar: View {
                         .scaleEffect(reduceMotion ? 1 : selected ? 1.12 : hovering ? 1.06 : 1)
                         .offset(y: hovering && !reduceMotion ? -2 : 0)
                         // Fixed slots: with few modules the icons stay together in the middle instead of stretching.
-                        .frame(width: 56, height: 34)
+                        .frame(width: slot, height: 34)
                         .background {
                             if selected {
                                 GlassShape(strong: true, tint: module.color)
@@ -189,6 +190,11 @@ struct IconBar: View {
         .padding(5)
         .background { GlassShape(strong: false, transparency: model.settings.transparency) }
         .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+    }
+
+    /// Narrower when all the sections are on, so the bar stays as wide as the panel.
+    private var slot: CGFloat {
+        min(56, (PanelController.width - 14) / CGFloat(max(model.settings.enabled.count, 1)) - 2)
     }
 
     private func pick(_ module: Module) {

@@ -1,4 +1,6 @@
 import AppKit
+import Carbon.HIToolbox
+import Combine
 import ServiceManagement
 
 @MainActor
@@ -6,12 +8,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let model = Model()
     private var controller: PanelController!
     private var statusItem: StatusItem!
-    private var hotKey: HotKey?
+    private var quickAddKey: HotKey?
+    private var clipboardKey: HotKey?
+    private var moduleWatch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
         controller = PanelController(model: model)
-        hotKey = HotKey { [weak self] in self?.controller.toggleCapture() }
+        quickAddKey = HotKey(kVK_ANSI_N, id: 1) { [weak self] in self?.controller.toggleCapture() }
+        quickAddKey?.enabled = true
+        clipboardKey = HotKey(kVK_ANSI_V, id: 2) { [weak self] in self?.controller.toggleClipboard() }
+        moduleWatch = model.settings.$disabled.sink { [weak self] disabled in
+            self?.clipboardKey?.enabled = !disabled.contains(Module.clipboard.rawValue)
+        }
         let menu = NSMenu()
         menu.delegate = self
         statusItem = StatusItem(model: model, menu: menu)
@@ -49,6 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let quick = add(menu, L("Aggiungi al volo", "Quick add"), #selector(quickAdd))
         quick.keyEquivalent = "n"
         quick.keyEquivalentModifierMask = [.control, .option]
+        if model.settings.isOn(.clipboard) {
+            let history = add(menu, L("Cronologia della clipboard", "Clipboard history"), #selector(openClipboard))
+            history.keyEquivalent = "v"
+            history.keyEquivalentModifierMask = [.control, .option]
+        }
         let login = add(menu, L("Apri all'avvio", "Open at login"), #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         add(menu, L("Controlla aggiornamenti…", "Check for updates…"), #selector(checkUpdates))
@@ -66,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openPanel() { controller.openFromMenu() }
 
     @objc private func quickAdd() { controller.toggleCapture() }
+
+    @objc private func openClipboard() { controller.toggleClipboard() }
 
     @objc private func checkUpdates() {
         controller.openFromMenu()

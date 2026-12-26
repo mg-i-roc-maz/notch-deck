@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.36"
+VERSION="0.37"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -232,6 +232,48 @@ SWIFT
 xcrun swiftc Sources/HostsFile.swift Sources/HostsComposer.swift Sources/Language.swift build/main.swift -o build/hosts-test
 build/hosts-test
 rm build/hosts-test build/main.swift
+# Check the clipboard history: no doubles, pinned entries kept, search, private copies, and what stays on disk.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+func clip(_ text: String, pinned: Bool = false) -> Clip { Clip(kind: .text, text: text, digest: text, pinned: pinned) }
+var history = ClipHistory(limit: 3)
+let first = clip("Perché no")
+precondition(history.add(first).isEmpty)
+_ = history.add(clip("second line"))
+precondition(history.add(clip("Perché no")) == [first.id], "copied again: one entry, the old content dropped")
+precondition(history.clips.map(\.text) == ["Perché no", "second line"])
+let second = history.clips[1].id
+precondition(history.togglePin(second).isEmpty)
+for text in ["a", "b", "c"] { _ = history.add(clip(text)) }
+precondition(history.clips.map(\.text) == ["c", "b", "a", "second line"], "a pinned entry does not count and stays")
+_ = history.add(clip("second line"))
+precondition(history.clips.first?.pinned == true, "still pinned when copied again")
+history.touch(history.clips[2].id)
+precondition(history.matching("").map(\.text) == ["second line", "b", "c", "a"], "pinned first")
+precondition(history.setLimit(1).count == 2)
+precondition(history.matching("LINE sec").count == 1 && history.matching("line x").isEmpty)
+precondition(ClipHistory([first], limit: 3).matching("perche").count == 1, "accents ignored")
+precondition(history.clear().count == 1 && history.clips.map(\.text) == ["second line"])
+precondition(ClipHistory.isPrivate(["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]))
+precondition(!ClipHistory.isPrivate(["public.utf8-plain-text"]))
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notchdeck-clips-\(getpid())")
+defer { try? FileManager.default.removeItem(at: folder) }
+let store = ClipStore(folder: folder)
+precondition(store.load().isEmpty)
+let kept = clip("kept"), gone = clip("gone")
+store.save([kept], adding: ["a": Data([1])], for: kept.id)
+store.save([gone, kept], adding: ["a": Data([2])], for: gone.id)
+precondition(store.content(gone.id) == ["a": Data([2])])
+store.save([kept], dropping: [gone.id])
+precondition(store.content(gone.id) == nil && store.content(kept.id) == ["a": Data([1])])
+precondition(ClipStore(folder: folder).load().map(\.id) == [kept.id])
+store.save([])
+precondition(ClipStore(folder: folder).load().isEmpty && store.content(kept.id) == nil, "a content without its entry is deleted")
+print("Clipboard history ok")
+SWIFT
+xcrun swiftc Sources/ClipHistory.swift build/main.swift -o build/clip-test
+build/clip-test
+rm build/clip-test build/main.swift
 # Translation exists from macOS 15: weak-linked, so the app still starts on 14.
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 -Xlinker -weak_framework -Xlinker Translation Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
 # Ad-hoc signing ties the identity to the binary hash, so every build would lose the Privacy permissions: tie it to the bundle id.

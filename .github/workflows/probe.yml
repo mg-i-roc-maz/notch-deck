@@ -1,0 +1,54 @@
+name: Probe
+on:
+  push:
+    branches: [claude/bold-planck-14klj2]
+jobs:
+  probe:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - name: Drive the app
+        run: |
+          D="$HOME/Library/Application Support/NotchDeck/Clipboard"
+          mkdir out
+          build/NotchDeck.app/Contents/MacOS/NotchDeck > out/log.txt 2>&1 &
+          sleep 4
+          printf 'first copied text' | pbcopy; sleep 1.5
+          printf 'second copied text\nwith two lines' | pbcopy; sleep 1.5
+          cat > s.swift <<'S'
+          import AppKit
+          let b = NSPasteboard.general
+          b.clearContents()
+          let i = NSPasteboardItem()
+          i.setString("SECRET", forType: .string)
+          i.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+          b.writeObjects([i])
+          Thread.sleep(forTimeInterval: 1.5)
+          b.clearContents()
+          b.writeObjects([NSURL(fileURLWithPath: "/etc/hosts")])
+          Thread.sleep(forTimeInterval: 1.5)
+          b.clearContents()
+          b.setData(NSImage(contentsOfFile: "Resources/AppIcon.icns")!.tiffRepresentation!, forType: .tiff)
+          S
+          swift s.swift; sleep 3
+          python3 -c "import json,sys;[print(c['kind'],repr(c['text']),c['count'],c.get('app')) for c in json.load(open(sys.argv[1]))]" "$D/list.json"
+          ls -la "$D"; ! grep -q SECRET "$D/list.json"
+          osascript -e 'tell application "System Events" to key code 9 using {control down, option down}' || true
+          sleep 2; screencapture -x out/1.png || true
+          osascript -e 'tell application "System Events" to keystroke "first"' || true
+          sleep 1; screencapture -x out/2.png || true
+          osascript -e 'tell application "System Events" to key code 36' || true
+          sleep 1; screencapture -x out/3.png || true
+          echo "clipboard after Return: $(pbpaste)"
+          osascript -e 'tell application "System Events" to key code 9 using {control down, option down}' || true
+          sleep 2
+          osascript -e 'tell application "System Events" to key code 125' -e 'delay 0.3' -e 'tell application "System Events" to key code 125' || true
+          sleep 1; screencapture -x out/4.png || true
+          osascript -e 'tell application "System Events" to keystroke "4" using command down' || true
+          sleep 1
+          echo "clipboard after ⌘4: $(pbpaste)"
+          pgrep -x NotchDeck; cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: out, path: out}
