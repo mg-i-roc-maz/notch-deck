@@ -292,7 +292,7 @@ struct ClipboardView: View {
         let clips = clipboard.results
         let current = clips.first { $0.id == clipboard.selected } ?? clips.first
         VStack(alignment: .leading, spacing: 10) {
-            ModuleHeader(title: Module.clipboard.title, detail: "\(clipboard.history.clips.count)") {
+            ModuleHeader(title: Module.clipboard.title, detail: L("\(clipboard.history.clips.count) elementi", "\(clipboard.history.clips.count) items")) {
                 search
                 IconButton(symbol: settings.clipPaused ? "play.fill" : "pause.fill",
                            help: settings.clipPaused ? L("Riprendi a registrare", "Resume recording") : L("Metti in pausa", "Pause recording")) {

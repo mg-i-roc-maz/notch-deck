@@ -1,7 +1,7 @@
 import SwiftUI
 import EventKit
 
-/// The sections of the panel, reached from the icon bar.
+/// The sections of the panel, grouped in the tabs of the bar at the bottom.
 enum Module: String, CaseIterable, Identifiable {
     case today, calendar, todo, notes, language, shelf, clipboard, day, health, screenTime, system, dev, settings
     var id: String { rawValue }
@@ -44,67 +44,53 @@ enum Module: String, CaseIterable, Identifiable {
     }
 }
 
-/// Sections kept behind one icon of the bar, each with its tab at the top of the panel.
-enum ModuleGroup: String, CaseIterable {
-    case agenda, utility, system
+/// The tabs at the bottom of the panel: five places, each with the sections that belong together.
+enum PanelTab: String, CaseIterable, Identifiable {
+    case dashboard, agenda, health, utility, system
+    var id: String { rawValue }
 
-    /// In the order of their tabs. Each can still be turned off on its own.
-    var modules: [Module] {
+    var sections: [Module] {
         switch self {
-        case .agenda: return [.calendar, .todo, .day]
-        case .utility: return [.clipboard, .shelf]
-        case .system: return [.system, .screenTime]
+        case .dashboard: return [.today]
+        case .agenda: return [.calendar, .todo, .notes, .day]
+        case .health: return [.health]
+        case .utility: return [.clipboard, .shelf, .language]
+        case .system: return [.system, .screenTime, .dev]
         }
     }
+
     var icon: String {
         switch self {
+        case .dashboard: return "square.grid.2x2"
         case .agenda: return "calendar"
+        case .health: return "heart"
         case .utility: return "wrench.and.screwdriver"
         case .system: return Module.system.icon
         }
     }
+
     var title: String {
         switch self {
+        case .dashboard: return "Dashboard"
         case .agenda: return "Agenda"
+        case .health: return L("Salute", "Health")
         case .utility: return "Utility"
         case .system: return Module.system.title
         }
     }
-    /// The name on a section's tab, where its own is long or the same as the group's.
-    static func tabTitle(_ module: Module) -> String {
-        switch module {
-        case .day: return L("Giornata", "Day")
-        case .system: return L("Risorse", "Resources")
-        default: return module.title
-        }
-    }
-
-    static func of(_ module: Module) -> ModuleGroup? { allCases.first { $0.modules.contains(module) } }
 }
 
-/// One icon of the bar: a section, or a group of them.
-struct BarTab: Identifiable {
-    let modules: [Module]
-    /// Nil also when only one section of the group is on: it gets its own icon back.
-    var group: ModuleGroup?
+extension Module {
+    /// The tab the section is in; Settings has none, it opens from the gear.
+    var tab: PanelTab? { PanelTab.allCases.first { $0.sections.contains(self) } }
 
-    var id: String { group?.rawValue ?? modules[0].rawValue }
-    var icon: String { group?.icon ?? modules[0].icon }
-    var title: String { group?.title ?? modules[0].title }
-
-    /// The icons for these sections. A group stands where its first section would.
-    static func tabs(_ enabled: [Module]) -> [BarTab] {
-        var tabs: [BarTab] = []
-        for module in enabled {
-            guard let group = ModuleGroup.of(module) else {
-                tabs.append(BarTab(modules: [module]))
-                continue
-            }
-            let members = group.modules.filter(enabled.contains)
-            if members.count == 1 { tabs.append(BarTab(modules: members)) }
-            else if !tabs.contains(where: { $0.group == group }) { tabs.append(BarTab(modules: members, group: group)) }
+    /// The name next to the other sections of the tab, where its own is long or the same as the tab's.
+    var shortTitle: String {
+        switch self {
+        case .day: return L("Giornata", "Day")
+        case .system: return L("Risorse", "Resources")
+        default: return title
         }
-        return tabs
     }
 }
 
@@ -217,7 +203,9 @@ final class Settings: ObservableObject {
 
     func isOn(_ module: Module) -> Bool { module == .settings || !disabled.contains(module.rawValue) }
     var enabled: [Module] { Module.allCases.filter(isOn) }
-    var tabs: [BarTab] { BarTab.tabs(enabled) }
+    func sections(_ tab: PanelTab) -> [Module] { tab.sections.filter(isOn) }
+    /// A tab with every section turned off goes away.
+    var tabs: [PanelTab] { PanelTab.allCases.filter { !sections($0).isEmpty } }
 
     func set(_ module: Module, _ on: Bool) {
         guard module != .settings else { return }
@@ -319,7 +307,7 @@ struct SettingsView: View {
 
     /// Taller than the other modules so the cards fit, but never past the screen under the menu bar.
     private static var height: CGFloat {
-        min(560, max(300, (NSScreen.main?.visibleFrame.height ?? 900) - 200))
+        min(560, max(300, (NSScreen.main?.visibleFrame.height ?? 900) - 250))
     }
 }
 
@@ -469,15 +457,26 @@ struct IconButton: View {
     }
 }
 
+private struct TitleAboveKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// In the panel the section's name is already in the bar at the top; in a window of its own it is not.
+    var titleAbove: Bool {
+        get { self[TitleAboveKey.self] }
+        set { self[TitleAboveKey.self] = newValue }
+    }
+}
+
 /// Title row shared by the modules.
 struct ModuleHeader<Trailing: View>: View {
     let title: String
     var detail = ""
     @ViewBuilder var trailing: Trailing
+    @Environment(\.titleAbove) private var titleAbove
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: 16, weight: .bold))
+            if !titleAbove { Text(title).font(.system(size: 16, weight: .bold)) }
             if !detail.isEmpty { Muted(detail) }
             Spacer()
             trailing

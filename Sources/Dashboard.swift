@@ -36,18 +36,6 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// The small capitals at the top of the tile.
-    var label: String {
-        switch self {
-        case .screenTime: return L("SCHERMO", "SCREEN")
-        case .nowPlaying: return L("MUSICA", "MUSIC")
-        case .note: return L("NOTA", "NOTE")
-        case .shortcuts: return L("COMANDI", "SHORTCUTS")
-        case .quickActions: return L("AZIONI", "ACTIONS")
-        default: return title.uppercased()
-        }
-    }
-
     var icon: String {
         switch self {
         case .events: return "calendar"
@@ -73,31 +61,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// The colour of the tile: the colour of the section it comes from, where there is one.
-    var tint: Color {
-        switch self {
-        case .events: return Module.calendar.color
-        case .reminders: return Module.todo.color
-        case .weather: return .yellow
-        case .water: return .cyan
-        case .limits: return .orange
-        case .dev: return Module.dev.color
-        case .screenTime: return Module.screenTime.color
-        case .system: return Module.system.color
-        case .nowPlaying: return .pink
-        case .shelf: return Module.shelf.color
-        case .pomodoro: return .orange
-        case .note: return Module.notes.color
-        case .launcher, .launcherWide: return .blue
-        case .shortcuts: return .indigo
-        case .quickActions: return .cyan
-        case .quote: return .mint
-        case .mail: return Color(red: 0.2, green: 0.55, blue: 1)
-        case .mirror, .dayProgress, .empty: return .gray
-        }
-    }
-
-    /// The section the tile's arrow opens.
+    /// The section the tile opens.
     var module: Module? {
         switch self {
         case .events: return .calendar
@@ -310,12 +274,6 @@ struct DashboardView: View {
                             shelf: model.shelf, settings: settings)
             }
         }
-        .background {
-            let slots = dashboard.current.slots
-            GlassLights(colors: slots.isEmpty ? [] : [slots[0], slots[slots.count / 2], slots[slots.count - 1]].map(\.tint))
-                .padding(-16)
-                .clipShape(RoundedRectangle(cornerRadius: 28))
-        }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.35), value: dashboard.editing)
         .animation(reduceMotion ? nil : .spring(duration: 0.35), value: dashboard.current.slots)
     }
@@ -373,29 +331,29 @@ private struct ContextBanner: View {
         if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(now) < 15 * 60 {
             let left = start.timeIntervalSince(now)
             BannerSlot(key: next.id + (left <= 0 ? "now" : "")) {
-                BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300, glass: true,
+                BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300,
                            title: left <= 0 ? L("Adesso: ", "Now: ") + next.title : "\(countdown(to: start).capitalizedFirst) · \(next.title)",
                            detail: "\(timeText(start))–\(next.end.map(timeText) ?? "")" + (next.location.isEmpty ? "" : " · \(next.location)")) {
-                    if let link = next.link { Chip(title: L("Entra", "Join"), color: Color.white.opacity(0.22)) { NSWorkspace.shared.open(link) } }
+                    if let link = next.link { Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) } }
                 }
             }
         } else if let nudge = health.signal {
             BannerSlot(key: "nudge-" + nudge.rawValue) {
-                BannerCard(icon: nudge.icon, color: Module.health.color, pulse: true, glass: true, title: nudge.title, detail: nudge.detail) {
-                    Chip(title: L("Fatto", "Done"), color: Module.health.color.opacity(0.5)) { health.complete(nudge) }
+                BannerCard(icon: nudge.icon, color: Module.health.color, pulse: true, title: nudge.title, detail: nudge.detail) {
+                    Chip(title: L("Fatto", "Done"), color: .blue) { health.complete(nudge) }
                     Chip(title: L("Dopo", "Later")) { health.later(nudge) }
                 }
             }
         } else if let next = agenda.meetings.first, let start = next.start {
             BannerSlot(key: "next-" + next.id) {
-                BannerCard(icon: "calendar", color: Module.calendar.color, glass: true, title: "\(timeText(start)) · \(next.title)",
+                BannerCard(icon: "calendar", color: Module.today.color, title: "\(timeText(start)) · \(next.title)",
                            detail: countdown(to: start).capitalizedFirst + (next.location.isEmpty ? "" : " · \(next.location)")) {
                     EmptyView()
                 }
             }
         } else {
             BannerSlot(key: "day") {
-                BannerCard(icon: "sun.max", color: Module.today.color, glass: true, title: greeting(now),
+                BannerCard(icon: "sun.max", color: Module.today.color, title: greeting(now),
                            detail: now.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalizedFirst
                                + " · " + L("nessun altro evento oggi", "nothing else today")) {
                     EmptyView()
@@ -476,18 +434,12 @@ private struct DayTimeline: View {
                         }
                     }
                     if nowShown {
-                        Capsule().fill(Color.white).frame(width: 2, height: bar + 8).offset(x: x(context.date) - 1, y: -4)
-                            .shadow(color: .white.opacity(0.8), radius: 4)
-                        Text(timeText(context.date)).font(.system(size: 9, weight: .heavy)).monospacedDigit()
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Color.white, in: Capsule())
-                            .fixedSize()
-                            .position(x: min(max(x(context.date), 18), width - 18), y: -10)
+                        // Red, as in Calendar.
+                        Capsule().fill(Color.red).frame(width: 2, height: bar + 6).offset(x: x(context.date) - 1, y: -3)
                     }
                     ForEach(hours, id: \.self) { hour in
-                        Text("\(hour)").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                            .position(x: min(max(width * CGFloat(hour - from) / CGFloat(to - from), 6), width - 6), y: bar + 9)
+                        Text("\(hour)").font(.system(size: 11)).foregroundStyle(.secondary)
+                            .position(x: min(max(width * CGFloat(hour - from) / CGFloat(to - from), 6), width - 6), y: bar + 10)
                     }
                     if let place = placed.first(where: { $0.id == hovered }), let begin = place.item.start {
                         let middle = (x(begin) + x(place.item.end ?? begin)) / 2
@@ -500,7 +452,7 @@ private struct DayTimeline: View {
                 }
                 .animation(reduceMotion ? nil : .spring(duration: 0.25), value: hovered)
             }
-            .frame(height: bar + 16)
+            .frame(height: bar + 18)
             .animation(reduceMotion ? nil : .spring(duration: 0.3), value: rows)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L("Giornata: \(items.count) eventi oggi", "Day: \(items.count) events today"))
@@ -544,19 +496,17 @@ private struct EventChip: View {
         let radius: CGFloat = height < 16 ? 4 : 7
         HStack(spacing: 5) {
             Rectangle().fill(item.color).frame(width: 3)
-            Text(item.title).font(.system(size: height < 16 ? 9 : 10, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+            // Too many overlaps leave no room to read a title: the pointer opens the details.
+            if height >= 14 { Text(item.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).lineLimit(1) }
             if width > 150, height >= 16, let start = item.start {
-                Text("\(timeText(start))–\(timeText(item.end ?? start))").font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7)).lineLimit(1).fixedSize()
+                Text("\(timeText(start))–\(timeText(item.end ?? start))").font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.8)).lineLimit(1).fixedSize()
             }
             Spacer(minLength: 0)
         }
         .frame(width: width, height: height, alignment: .leading)
-        .background(LinearGradient(colors: [item.color.opacity(on ? 0.55 : 0.4), item.color.opacity(0.15)],
-                                   startPoint: .leading, endPoint: .trailing))
+        .background(item.color.opacity(on ? 0.5 : 0.3))
         .clipShape(RoundedRectangle(cornerRadius: radius))
-        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(on ? Color.white.opacity(0.6) : item.color.opacity(0.45), lineWidth: 1))
-        .shadow(color: item.color.opacity(on ? 0.5 : 0), radius: 8, y: 3)
         .contentShape(Rectangle())
         .help("\(item.start.map(timeText) ?? "")–\(item.end.map(timeText) ?? "") · \(item.title)")
     }
@@ -571,15 +521,15 @@ private struct EventCard: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Circle().fill(item.color).frame(width: 7, height: 7).shadow(color: item.color, radius: 4)
-                    Text(status).font(.system(size: 9, weight: .heavy)).tracking(0.5).foregroundStyle(item.color)
+                    Circle().fill(item.color).frame(width: 7, height: 7)
+                    Text(status).font(.system(size: 11, weight: .semibold)).foregroundStyle(item.color)
                         .lineLimit(1)
                 }
-                Text(item.title).font(.system(size: 14, weight: .heavy)).lineLimit(2)
+                Text(item.title).font(.system(size: 14, weight: .bold)).lineLimit(2)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [item.color.opacity(0.32), item.color.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .background(item.color.opacity(0.16))
             VStack(alignment: .leading, spacing: 7) {
                 if let start = item.start {
                     row("clock", L("Orario", "Time"), "\(timeText(start)) – \(timeText(item.end ?? start))")
@@ -605,9 +555,9 @@ private struct EventCard: View {
         guard let start = item.start else { return "" }
         let end = item.end ?? start
         let minutes = { (date: Date) in max(1, Int((date.timeIntervalSince(now) / 60).rounded(.up))) }
-        if now >= end { return L("CONCLUSO", "ENDED") }
-        if now >= start { return L("IN CORSO · FINISCE TRA \(minutes(end)) MIN", "NOW · ENDS IN \(minutes(end)) MIN") }
-        return countdown(to: start).uppercased()
+        if now >= end { return L("Concluso", "Ended") }
+        if now >= start { return L("In corso · finisce tra \(minutes(end)) min", "Now · ends in \(minutes(end)) min") }
+        return countdown(to: start).capitalizedFirst
     }
 
     private func duration(from start: Date, to end: Date) -> String {
@@ -618,7 +568,7 @@ private struct EventCard: View {
 
     private func row(_ symbol: String, _ label: String, _ value: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).frame(width: 14)
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 14)
             Text(label).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 82, alignment: .leading)
             Text(value).font(.system(size: 11, weight: .semibold)).lineLimit(1)
         }
@@ -649,7 +599,7 @@ private struct TileGrid: View {
     }
 }
 
-/// A tile: a coloured badge and its name, its content, and a large button at the bottom. The whole tile opens its section.
+/// A tile: its name with an arrow, its content, and a button for its quick action where it has one. The whole tile opens its section.
 /// In Customize it wobbles, can be dragged to another place, and takes the tiles let go on it.
 private struct TileCard: View {
     let kind: WidgetKind
@@ -664,38 +614,27 @@ private struct TileCard: View {
 
     private var selected: Bool { dashboard.editing && dashboard.selection == .tile(index) }
     private var opens: Module? { kind.module.flatMap { settings.isOn($0) ? $0 : nil } }
-    private var lit: Bool { hovering && !dashboard.editing }
+    private var open: (() -> Void)? { openAction(kind, opens: opens, model: model) }
+    private var lit: Bool { hovering && !dashboard.editing && open != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if !settings.hideWidgetHeaders {
-                HStack(spacing: 6) {
-                    Image(systemName: kind.icon).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 18, height: 18)
-                        .background(kind.tint.gradient, in: RoundedRectangle(cornerRadius: 5))
-                    Text(kind.label).font(.system(size: 10, weight: .heavy)).tracking(0.6).foregroundStyle(.white).lineLimit(1)
-                    Spacer(minLength: 0)
-                }
+                TileHeader(title: kind.title, open: dashboard.editing ? nil : open)
+            } else if let open, !dashboard.editing {
+                // Without the names, the arrow alone keeps the tile reachable from the keyboard and VoiceOver.
+                TileHeader(title: "", label: kind.title, open: open)
             }
             TileContent(kind: kind, compact: compact, model: model, dashboard: dashboard)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .allowsHitTesting(!dashboard.editing)
-            TileButtons(kind: kind, opens: opens, model: model, media: model.media, focus: model.focus)
+            TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
                 .allowsHitTesting(!dashboard.editing)
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Glass: a pale veil over the coloured lights behind the tiles, a light edge and a highlight at the top.
-        .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(lit ? 0.11 : 0.07))
-                RoundedRectangle(cornerRadius: 18).fill(LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center))
-            }
-            .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(lit ? 0.22 : 0.13), lineWidth: 1)
-        }
+        // Content sits on a plain fill: glass is only for the tab bar and the panel.
+        .background(lit ? Color.white.opacity(0.13) : cardColor, in: RoundedRectangle(cornerRadius: 18))
         .overlay {
             if selected || targeted {
                 RoundedRectangle(cornerRadius: 18)
@@ -705,7 +644,7 @@ private struct TileCard: View {
         .overlay(alignment: .topTrailing) { if dashboard.editing { editBadges } }
         .contentShape(RoundedRectangle(cornerRadius: 18))
         .onTapGesture {
-            if dashboard.editing { dashboard.selection = .tile(index) } else if let opens { model.module = opens }
+            if dashboard.editing { dashboard.selection = .tile(index) } else { open?() }
         }
         .modifier(Wobble(active: dashboard.editing && !selected && !targeted && !reduceMotion, seed: index))
         .scaleEffect(targeted ? 1.03 : 1)
@@ -715,8 +654,8 @@ private struct TileCard: View {
         .onHover { hovering = $0 }
         .modifier(TileDrop(enabled: dashboard.editing, targeted: $targeted) { dashboard.drop($0, at: index) })
         .modifier(TileDrag(enabled: dashboard.editing, payload: "tile:" + kind.rawValue, kind: kind))
-        .help(dashboard.editing ? "" : opens.map { L("Apri \($0.title)", "Open \($0.title)") } ?? "")
-        .accessibilityAddTraits(dashboard.editing || opens != nil ? .isButton : [])
+        .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
+        .accessibilityAddTraits(dashboard.editing ? .isButton : [])
         .accessibilityHint(dashboard.editing ? L("Trascinala per spostarla, o toccala per cambiarla", "Drag it to move it, or tap it to change it") : "")
     }
 
@@ -728,7 +667,7 @@ private struct TileCard: View {
             if dashboard.current.slots.count > Dashboard.minTiles {
                 Button { dashboard.remove(kind) } label: {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 20, height: 20)
                         .background(Color.black.opacity(0.55), in: Circle())
                         .contentShape(Circle())
                 }
@@ -741,11 +680,48 @@ private struct TileCard: View {
     }
 }
 
-/// The buttons at the bottom of a tile: a wide «Open ›» and, where the tile has one, a square key for its quick action.
-/// A tile with nothing to open (Focus) gets its action as the wide button instead.
+/// What opening a tile does: its section, or the app it shows.
+@MainActor private func openAction(_ kind: WidgetKind, opens: Module?, model: Model) -> (() -> Void)? {
+    if let opens { return { model.module = opens } }
+    switch kind {
+    case .weather: return { openApp("com.apple.weather") }
+    case .nowPlaying: return { if model.media.track != nil { model.media.openPlayer() } }
+    case .mail: return { model.mail.open() }
+    default: return nil
+    }
+}
+
+/// The name of a tile; a button with an arrow where the tile opens something, so the keyboard reaches it too.
+private struct TileHeader: View {
+    let title: String
+    var label: String?
+    let open: (() -> Void)?
+
+    var body: some View {
+        if let open {
+            Button(action: open) {
+                HStack(spacing: 4) {
+                    name
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("Apri \(label ?? title)", "Open \(label ?? title)"))
+        } else {
+            name
+        }
+    }
+
+    private var name: some View {
+        Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.9)
+    }
+}
+
+/// The quick action at the bottom of a tile that has one.
 private struct TileButtons: View {
     let kind: WidgetKind
-    let opens: Module?
     @ObservedObject var model: Model
     @ObservedObject var media: Media
     @ObservedObject var focus: FocusTimer
@@ -756,27 +732,11 @@ private struct TileButtons: View {
         let run: () -> Void
     }
 
-    /// What «Open» does: the tile's section, or the app it shows.
-    private var open: (() -> Void)? {
-        if let opens { let model = self.model; return { model.module = opens } }
-        switch kind {
-        case .weather: return { openApp("com.apple.weather") }
-        case .nowPlaying:
-            guard media.track != nil else { return nil }
-            let media = self.media
-            return { media.openPlayer() }
-        case .mail:
-            let mail = model.mail
-            return { mail.open() }
-        default: return nil
-        }
-    }
-
     private var quick: Act? {
         let model = self.model, media = self.media, focus = self.focus
         switch kind {
         case .weather: return Act(title: L("Aggiorna", "Refresh"), symbol: "arrow.clockwise") { model.weather.refresh() }
-        case .water: return Act(title: L("+1 bicchiere", "+1 glass"), symbol: "plus") { model.health.water(1) }
+        case .water: return Act(title: L("Aggiungi", "Add"), symbol: "plus") { model.health.water(1) }
         case .nowPlaying:
             guard let track = media.track else { return nil }
             if track.playing { return Act(title: L("Pausa", "Pause"), symbol: "pause.fill") { media.command(.toggle) } }
@@ -789,25 +749,13 @@ private struct TileButtons: View {
     }
 
     var body: some View {
-        let quick = self.quick
-        HStack(spacing: 6) {
-            if let open {
-                GlassKey(help: L("Apri", "Open") + " \(kind.title)", action: open) {
-                    HStack(spacing: 4) {
-                        Text(L("Apri", "Open"))
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .heavy))
-                    }
-                }
-                if let quick {
-                    GlassKey(help: quick.title, action: quick.run) { Image(systemName: quick.symbol) }.frame(width: 34)
-                }
-            } else if let quick {
-                GlassKey(help: quick.title, action: quick.run) {
+        if let quick {
+            HStack(spacing: 6) {
+                TileButton(help: kind == .water ? L("+1 bicchiere", "+1 glass") : quick.title, action: quick.run) {
                     Label(quick.title, systemImage: quick.symbol).lineLimit(1)
                 }
                 if kind == .pomodoro {
-                    let focus = self.focus
-                    GlassKey(help: L("Azzera", "Reset"), action: { focus.reset() }) { Image(systemName: "arrow.counterclockwise") }
+                    TileButton(help: L("Azzera", "Reset"), action: { focus.reset() }) { Image(systemName: "arrow.counterclockwise") }
                         .frame(width: 34)
                 }
             }
@@ -815,8 +763,8 @@ private struct TileButtons: View {
     }
 }
 
-/// A glass key at the bottom of a tile: lighter under the pointer.
-private struct GlassKey<Content: View>: View {
+/// A button at the bottom of a tile: lighter under the pointer.
+private struct TileButton<Content: View>: View {
     let help: String
     let action: () -> Void
     @ViewBuilder var content: Content
@@ -825,10 +773,9 @@ private struct GlassKey<Content: View>: View {
     var body: some View {
         Button(action: action) {
             content
-                .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: 28)
                 .background(Color.white.opacity(hovering ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 9))
-                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(hovering ? 0.3 : 0.16), lineWidth: 1) }
                 .contentShape(RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(PressStyle())
@@ -845,28 +792,6 @@ private struct GlassKey<Content: View>: View {
     NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
 }
 
-/// Soft coloured lights behind the glass tiles, in the colours of the tiles shown.
-private struct GlassLights: View {
-    let colors: [Color]
-
-    var body: some View {
-        GeometryReader { space in
-            let width = space.size.width
-            ZStack {
-                ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-                    Ellipse().fill(color.opacity(0.32))
-                        .frame(width: width * 0.34, height: 130)
-                        .position(x: width * (0.15 + 0.7 * CGFloat(index) / CGFloat(max(colors.count - 1, 1))), y: space.size.height * 0.58)
-                }
-                Ellipse().fill(Color.blue.opacity(0.22)).frame(width: width * 0.36, height: 90).position(x: width * 0.74, y: 30)
-            }
-            .blur(radius: 44)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// What can be dragged in Customize: a tile, or a tile of the catalogue. The payload says which and what.
 private struct TileDrag: ViewModifier {
     let enabled: Bool
@@ -878,7 +803,7 @@ private struct TileDrag: ViewModifier {
             content.draggable(payload) {
                 Label(kind.title, systemImage: kind.icon).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(kind.tint.gradient, in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
             }
         } else {
             content
@@ -988,16 +913,14 @@ private struct Catalog: View {
                 ForEach(WidgetKind.catalog) { kind in
                     let shown = slots.contains(kind)
                     HStack(spacing: 6) {
-                        Image(systemName: kind.icon).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                        Image(systemName: kind.icon).font(.system(size: 12)).foregroundStyle(Color.accentColor)
                             .frame(width: 18, height: 18)
-                            .background(kind.tint.gradient, in: RoundedRectangle(cornerRadius: 5))
                         Text(kind.title).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 32)
                     .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                     .onTapGesture { dashboard.choose(kind) }
                     .accessibilityElement(children: .combine)
@@ -1060,12 +983,11 @@ private struct Suggestions: View {
                             HStack(spacing: 7) {
                                 Circle().fill(hint.color).frame(width: 7, height: 7)
                                 Text(hint.text).foregroundStyle(.primary)
-                                Text(hint.action + " ›").fontWeight(.bold).foregroundStyle(hint.color)
+                                Text(hint.action + " ›").fontWeight(.semibold).foregroundStyle(Color.accentColor)
                             }
                             .font(.system(size: 12)).lineLimit(1)
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(Color.white.opacity(0.08), in: Capsule())
-                            .overlay { Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1) }
                             .contentShape(Capsule())
                         }
                         .buttonStyle(PressStyle())
@@ -1141,7 +1063,7 @@ private struct TileContent: View {
 private struct Figure: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 28, weight: .bold)).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.6)
+        Text(text).font(.system(size: 26, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 
@@ -1173,7 +1095,7 @@ private struct MiniBar: View {
                 Spacer(minLength: 2)
                 Text(percent.map { "\(Int($0.rounded()))%" } ?? "–").monospacedDigit()
             }
-            .font(.system(size: 10)).foregroundStyle(.secondary)
+            .font(.system(size: 11)).foregroundStyle(.secondary)
             GeometryReader { space in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.12))
@@ -1197,10 +1119,10 @@ private struct LimitRing: View {
                 Circle().trim(from: 0, to: min(max((percent ?? 0) / 100, 0), 1))
                     .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text(percent.map { "\(Int($0.rounded()))" } ?? "–").font(.system(size: 9, weight: .bold)).monospacedDigit()
+                Text(percent.map { "\(Int($0.rounded()))" } ?? "–").font(.system(size: 11, weight: .semibold)).monospacedDigit()
             }
-            .frame(width: 30, height: 30)
-            Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            .frame(width: 38, height: 38)
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -1238,32 +1160,32 @@ private struct TodoTile: View {
         let today = open.filter { item in item.overdue || item.start.map(calendar.isDateInToday) ?? false }
         let tomorrow = open.filter { item in !item.overdue && (item.start.map(calendar.isDateInTomorrow) ?? false) }
         // The rows that fit: today takes what it needs, leaving at least one row to tomorrow.
-        let rows = compact ? 2 : 3
+        let rows = compact ? 3 : 4
         let todayRows = min(max(today.count, 1), rows - 1)
         let tomorrowRows = max(1, rows - todayRows)
         VStack(alignment: .leading, spacing: 3) {
-            section(L("OGGI", "TODAY"), today, rows: todayRows, empty: L("Niente per oggi", "Nothing for today"))
+            section(L("Oggi", "Today"), today, rows: todayRows, empty: L("Niente per oggi", "Nothing for today"))
             Divider().overlay(Color.white.opacity(0.25)).padding(.vertical, 1)
-            section(L("DOMANI", "TOMORROW"), tomorrow, rows: tomorrowRows, empty: L("Niente per domani", "Nothing for tomorrow"))
+            section(L("Domani", "Tomorrow"), tomorrow, rows: tomorrowRows, empty: L("Niente per domani", "Nothing for tomorrow"))
             Spacer(minLength: 0)
         }
     }
 
     @ViewBuilder private func section(_ title: String, _ items: [Item], rows: Int, empty: String) -> some View {
         HStack(spacing: 4) {
-            Text(title).font(.system(size: 9, weight: .heavy)).tracking(0.5).foregroundStyle(.secondary)
-            Text("\(items.count)").font(.system(size: 9, weight: .heavy)).monospacedDigit()
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text("\(items.count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(items.contains(where: \.overdue) ? Color.orange : Color.secondary)
             Spacer(minLength: 0)
-            if items.count > rows { Text("+\(items.count - rows)").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
+            if items.count > rows { Text("+\(items.count - rows)").font(.system(size: 11)).foregroundStyle(.secondary) }
         }
         if items.isEmpty { Small(empty).lineLimit(1) }
         ForEach(items.prefix(rows)) { item in
             Button { tasks.toggle(item) } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "circle").font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "circle").font(.system(size: 11, weight: .medium))
                         .foregroundStyle(item.overdue ? Color.red : Color.orange)
-                    Text(item.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                    Text(item.title).font(.system(size: 11)).lineLimit(1)
                 }
                 .contentShape(Rectangle())
             }
@@ -1283,7 +1205,7 @@ private struct MailTile: View {
                 Figure(text: mail.unread.map(String.init) ?? "–")
                 Small(L("non lette", "unread"))
             }
-            Text(mail.account ?? L("Tutte le caselle", "All inboxes")).font(.system(size: 10, weight: .semibold))
+            Text(mail.account ?? L("Tutte le caselle", "All inboxes")).font(.system(size: 11))
                 .foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
             if !mail.running {
@@ -1298,7 +1220,7 @@ private struct MailTile: View {
             ForEach(mail.messages.prefix(compact ? 1 : 2)) { message in
                 HStack(spacing: 5) {
                     Text(message.sender).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
-                    Text(message.subject).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(message.subject).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -1323,7 +1245,7 @@ private struct WeatherTile: View {
                     Label("\(Int(now.low.rounded()))°", systemImage: "arrow.down")
                 }
                 .font(.system(size: 11, weight: .semibold))
-                if !compact { Text(weather.place).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
+                if !compact { Text(weather.place).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
             }
         } else {
             Small(weather.problem ?? L("Caricamento…", "Loading…"))
