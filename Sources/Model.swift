@@ -23,6 +23,7 @@ final class Model: ObservableObject {
     let focus = FocusTimer()
     let system = SystemStats()
     let disk = DiskUsage()
+    let memory = MemoryUsage()
     let notes = Notes()
     let shelf = Shelf()
     let terminals = Terminals()
@@ -104,6 +105,7 @@ final class Model: ObservableObject {
             tasks.expire()
         case .system:
             system.refresh()
+            memory.refresh()
         case .dev:
             terminals.refresh()
             hosts.refresh()
