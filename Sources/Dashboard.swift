@@ -621,6 +621,9 @@ private struct TileCard: View {
         VStack(alignment: .leading, spacing: 5) {
             if !settings.hideWidgetHeaders {
                 TileHeader(title: kind.title, open: dashboard.editing ? nil : open)
+            } else if let open, !dashboard.editing {
+                // Without the names, the arrow alone keeps the tile reachable from the keyboard and VoiceOver.
+                TileHeader(title: "", label: kind.title, open: open)
             }
             TileContent(kind: kind, compact: compact, model: model, dashboard: dashboard)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -691,6 +694,7 @@ private struct TileCard: View {
 /// The name of a tile; a button with an arrow where the tile opens something, so the keyboard reaches it too.
 private struct TileHeader: View {
     let title: String
+    var label: String?
     let open: (() -> Void)?
 
     var body: some View {
@@ -704,7 +708,7 @@ private struct TileHeader: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L("Apri \(title)", "Open \(title)"))
+            .accessibilityLabel(L("Apri \(label ?? title)", "Open \(label ?? title)"))
         } else {
             name
         }
