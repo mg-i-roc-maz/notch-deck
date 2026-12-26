@@ -1,0 +1,54 @@
+name: Probe
+on:
+  push:
+    branches: ['claude/loving-hamilton-sr6e0a']
+jobs:
+  drive:
+    runs-on: macos-26
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - name: Drive
+        run: |
+          mkdir shots
+          D="$HOME/Library/Application Support/NotchDeck"; mkdir -p "$D"
+          cat > "$D/dashboard.json" <<'J'
+          [{"id":"11111111-1111-1111-1111-111111111111","name":"Lavoro","slots":["reminders","weather","water","limits","system"],"launcher":[],"shortcuts":[],"auto":false,"from":9,"to":18},
+           {"id":"22222222-2222-2222-2222-222222222222","name":"Otto","slots":["reminders","weather","water","limits","system","events","pomodoro","screenTime"],"launcher":[],"shortcuts":[],"auto":false,"from":9,"to":18}]
+          J
+          B=it.rocco.notchdeck
+          defaults write $B dashboardTiles -bool true; defaults write $B workStart -int 0; defaults write $B workEnd -int 24
+          defaults write $B dashboardProfile 11111111-1111-1111-1111-111111111111
+          cat > k.swift <<'S'
+          import AppKit
+          setbuf(stdout,nil)
+          let tag=CommandLine.arguments[1]
+          func shot(_ s:String){ let p=Process(); p.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture"); p.arguments=["-x","shots/\(tag)-\(s).png"]; try! p.run(); p.waitUntilExit() }
+          func move(_ x:CGFloat,_ y:CGFloat){ CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,mouseCursorPosition:CGPoint(x:x,y:y),mouseButton:.left)!.post(tap:.cghidEventTap); usleep(90000) }
+          func click(_ x:CGFloat,_ y:CGFloat){ for t in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] { CGEvent(mouseEventSource:nil,mouseType:t,mouseCursorPosition:CGPoint(x:x,y:y),mouseButton:.left)!.post(tap:.cghidEventTap); usleep(90000) } }
+          func key(_ c: CGKeyCode, _ f: CGEventFlags = []) { for d in [true,false] { let e=CGEvent(keyboardEventSource:nil,virtualKey:c,keyDown:d)!; e.flags=f; e.post(tap:.cghidEventTap); usleep(60000) } }
+          func text(_ s:String){ for ch in s { let u=Array(String(ch).utf16); for d in [true,false] { let e=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:d)!; e.flags=[]; e.keyboardSetUnicodeString(stringLength:u.count,unicodeString:u); e.post(tap:.cghidEventTap); usleep(15000) } } }
+          func wins()->[[String:Any]] { CGWindowListCopyWindowInfo([.optionOnScreenOnly],kCGNullWindowID) as! [[String:Any]] }
+          func bounds(_ w:[String:Any])->CGRect { CGRect(dictionaryRepresentation:w[kCGWindowBounds as String] as! CFDictionary)! }
+          func prompt()->CGRect? { wins().first(where:{["UserNotificationCenter","CoreLocationAgent"].contains($0[kCGWindowOwnerName as String] as? String ?? "")}).map(bounds) }
+          func prompts(){ for up in [30,64,45,30,64,45,30,64] as [CGFloat] { guard let b=prompt() else { return }; print("prompt",b,up); click(b.midX+b.width/6,b.maxY-up); usleep(1200000) } }
+          func panel()->CGRect { wins().filter{($0[kCGWindowOwnerName as String] as? String)=="NotchDeck"}.map(bounds).filter{$0.width>700}.first ?? .zero }
+          let mid=NSScreen.main!.frame.width/2
+          func ensure(){ prompts(); if panel() == .zero { move(mid,500); usleep(300000); move(mid,1); usleep(300000); move(mid+1,1); sleep(2) }; prompts(); move(mid,60); usleep(300000) }
+          if tag=="0" { for _ in 0..<12 { prompts(); sleep(1) }; exit(0) }
+          ensure(); sleep(3); ensure()
+          ensure(); sleep(5); ensure(); print("panel",panel()); shot("1-dashboard")
+          func tab(_ i:Int){ prompts(); click(mid+CGFloat(i-2)*94,panel().maxY-74); sleep(2); prompts(); sleep(1); print("panel",i,panel()) }
+          tab(1); shot("2-agenda"); tab(2); shot("3-health"); tab(3); shot("4-utility"); tab(4); shot("5-system")
+          click(mid,panel().minY+62-31+31); sleep(2); shot("6-system-middle"); tab(1); tab(4); shot("7-system-again")
+          key(9,[.maskControl,.maskAlternate]); sleep(2); shot("8-shortcut")
+          S
+          swiftc k.swift -o k
+          open build/NotchDeck.app --args -AppleLanguages '(it)'; sleep 4
+          for t in "Riunione spostata alle 15:30" "https://developer.apple.com/design/" "Inviare il preventivo entro venerdì"; do printf '%s' "$t" | LANG=en_US.UTF-8 pbcopy; sleep 2; done
+          ./k t
+          defaults read $B | grep -E '"section|module' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: shots, path: shots}
