@@ -268,6 +268,7 @@ store.save([kept], dropping: [gone.id])
 precondition(store.content(gone.id) == nil && store.content(kept.id) == ["a": Data([1])])
 precondition(ClipStore(folder: folder).load().map(\.id) == [kept.id])
 store.save([])
+precondition(store.content(kept.id) != nil, "also waits for the list to be written, before another store reads it")
 precondition(ClipStore(folder: folder).load().isEmpty && store.content(kept.id) == nil, "a content without its entry is deleted")
 print("Clipboard history ok")
 SWIFT
