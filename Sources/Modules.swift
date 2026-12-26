@@ -1,7 +1,7 @@
 import SwiftUI
 import EventKit
 
-/// The sections of the panel, reached from the icon bar.
+/// The sections of the panel, grouped in the tabs of the bar at the bottom.
 enum Module: String, CaseIterable, Identifiable {
     case today, calendar, todo, notes, language, shelf, day, health, screenTime, system, dev, settings
     var id: String { rawValue }
@@ -39,6 +39,47 @@ enum Module: String, CaseIterable, Identifiable {
         case .settings: return L("Impostazioni", "Settings")
         }
     }
+}
+
+/// The tabs at the bottom of the panel: five places, each with the sections that belong together.
+enum PanelTab: String, CaseIterable, Identifiable {
+    case dashboard, agenda, health, tools, mac
+    var id: String { rawValue }
+
+    var sections: [Module] {
+        switch self {
+        case .dashboard: return [.today, .day]
+        case .agenda: return [.calendar, .todo, .notes]
+        case .health: return [.health, .screenTime]
+        case .tools: return [.shelf, .language]
+        case .mac: return [.system, .dev]
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .agenda: return "calendar"
+        case .health: return "heart"
+        case .tools: return "tray.and.arrow.down"
+        case .mac: return "laptopcomputer"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .dashboard: return "Dashboard"
+        case .agenda: return "Agenda"
+        case .health: return L("Salute", "Health")
+        case .tools: return L("Strumenti", "Tools")
+        case .mac: return "Mac"
+        }
+    }
+}
+
+extension Module {
+    /// The tab the section is in; Settings has none, it opens from the gear.
+    var tab: PanelTab? { PanelTab.allCases.first { $0.sections.contains(self) } }
 }
 
 private func stored<T>(_ key: String, _ fallback: T) -> T { UserDefaults.standard.object(forKey: key) as? T ?? fallback }
@@ -145,6 +186,9 @@ final class Settings: ObservableObject {
 
     func isOn(_ module: Module) -> Bool { module == .settings || !disabled.contains(module.rawValue) }
     var enabled: [Module] { Module.allCases.filter(isOn) }
+    func sections(_ tab: PanelTab) -> [Module] { tab.sections.filter(isOn) }
+    /// A tab with every section turned off goes away.
+    var tabs: [Tab] { PanelTab.allCases.filter { !sections($0).isEmpty } }
 
     func set(_ module: Module, _ on: Bool) {
         guard module != .settings else { return }
@@ -245,7 +289,7 @@ struct SettingsView: View {
 
     /// Taller than the other modules so the cards fit, but never past the screen under the menu bar.
     private static var height: CGFloat {
-        min(560, max(300, (NSScreen.main?.visibleFrame.height ?? 900) - 200))
+        min(560, max(300, (NSScreen.main?.visibleFrame.height ?? 900) - 250))
     }
 }
 
@@ -395,15 +439,26 @@ struct IconButton: View {
     }
 }
 
+private struct TitleAboveKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// In the panel the section's name is already in the bar at the top; in a window of its own it is not.
+    var titleAbove: Bool {
+        get { self[TitleAboveKey.self] }
+        set { self[TitleAboveKey.self] = newValue }
+    }
+}
+
 /// Title row shared by the modules.
 struct ModuleHeader<Trailing: View>: View {
     let title: String
     var detail = ""
     @ViewBuilder var trailing: Trailing
+    @Environment(\.titleAbove) private var titleAbove
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: 16, weight: .bold))
+            if !titleAbove { Text(title).font(.system(size: 16, weight: .bold)) }
             if !detail.isEmpty { Muted(detail) }
             Spacer()
             trailing

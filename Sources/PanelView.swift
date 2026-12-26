@@ -74,7 +74,9 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 10) {
             VStack(spacing: 10) {
-                content.frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
+                SectionBar(model: model)
+                content.environment(\.titleAbove, true)
+                    .frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
                 UpdateRow(updater: model.updater, capture: model.capture)
             }
             .padding(16)
@@ -88,7 +90,7 @@ struct PanelView: View {
                 return true
             } isTargeted: { model.dropTargeted = $0 }
             // Floats under the panel, over the desktop, so the glass has something to refract.
-            IconBar(model: model)
+            TabBar(model: model)
         }
         .padding(.bottom, 14)
         .frame(width: PanelController.width)
@@ -126,87 +128,128 @@ struct PanelView: View {
     }
 }
 
-/// Navigation between the enabled modules: a glass bar with a selection drop that slides and stretches like liquid,
-/// tinted with the colour of the open module. Hovering a tab shows its name; a tab can carry a signal of what waits inside.
-struct IconBar: View {
+/// The top of the panel: the sections of the open tab, and the gear for Settings.
+private struct SectionBar: View {
+    @ObservedObject var model: Model
+    @Namespace private var space
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let current = model.current
+        let sections = current.tab.map { model.settings.sections($0) } ?? []
+        ZStack {
+            if sections.count > 1 {
+                HStack(spacing: 0) {
+                    ForEach(sections) { segment($0, selected: $0 == current) }
+                }
+                .padding(2)
+                .background(Color.white.opacity(0.1), in: Capsule())
+            } else {
+                Text(current.title).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            }
+            HStack {
+                Spacer()
+                IconButton(symbol: "gearshape", help: Module.settings.title, active: current == .settings) { model.module = .settings }
+                    .accessibilityAddTraits(current == .settings ? .isSelected : [])
+            }
+        }
+        .frame(height: 30)
+    }
+
+    private func segment(_ section: Module, selected: Bool) -> some View {
+        Button {
+            guard !selected else { return }
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(duration: 0.3)) { model.module = section }
+        } label: {
+            HStack(spacing: 8) {
+                Text(section.title).font(.system(size: 13, weight: selected ? .semibold : .regular)).lineLimit(1)
+                if !selected { TabSignal(module: section, model: model) }
+            }
+            .padding(.horizontal, 14).frame(height: 26)
+            .background {
+                if selected { Capsule().fill(Color.white.opacity(0.22)).matchedGeometryEffect(id: "segment", in: space) }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Navigation between the tabs: a glass bar with an icon and a name for each, and a selection drop that slides and stretches
+/// like liquid in the Mac's accent colour. A tab can carry the signals of what waits in its sections.
+struct TabBar: View {
     @ObservedObject var model: Model
     @Namespace private var glass
     @State private var stretch = false
-    @State private var hovered: Module?
+    @State private var hovered: PanelTab?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
-            Spacer(minLength: 0)
-            ForEach(model.settings.enabled) { module in
-                let selected = model.current == module
-                let hovering = hovered == module && !selected
-                Button { pick(module) } label: {
-                    Image(systemName: module.icon).font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? module.color : Color.white.opacity(hovering ? 1 : 0.6))
-                        .scaleEffect(reduceMotion ? 1 : selected ? 1.12 : hovering ? 1.06 : 1)
-                        .offset(y: hovering && !reduceMotion ? -2 : 0)
-                        // Fixed slots: with few modules the icons stay together in the middle instead of stretching.
-                        .frame(width: 56, height: 34)
-                        .background {
-                            if selected {
-                                GlassShape(strong: true, tint: module.color)
-                                    .scaleEffect(x: stretch ? 1.3 : 1, y: stretch ? 0.82 : 1)
-                                    .matchedGeometryEffect(id: "selection", in: glass)
-                            } else if hovering {
-                                Capsule().fill(Color.white.opacity(0.1))
+            ForEach(model.settings.tabs) { tab in
+                let selected = model.current.tab == tab
+                let hovering = hovered == tab && !selected
+                Button { pick(tab) } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.icon).font(.system(size: 16, weight: .medium))
+                            .symbolVariant(selected ? .fill : .none)
+                            .frame(height: 20)
+                        Text(tab.title).font(.system(size: 11, weight: selected ? .semibold : .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(Color.white.opacity(selected || hovering ? 1 : 0.8))
+                    .frame(width: 92, height: 46)
+                    .background {
+                        if selected {
+                            GlassShape(strong: true, tint: .accentColor)
+                                .scaleEffect(x: stretch ? 1.15 : 1, y: stretch ? 0.88 : 1)
+                                .matchedGeometryEffect(id: "selection", in: glass)
+                        } else if hovering {
+                            Capsule().fill(Color.white.opacity(0.1))
+                        }
+                    }
+                    // The open tab shows its signals next to the names of its sections.
+                    .overlay(alignment: .topTrailing) {
+                        if !selected {
+                            HStack(spacing: 4) {
+                                ForEach(model.settings.sections(tab)) { TabSignal(module: $0, model: model) }
                             }
+                            .offset(x: -18, y: 6)
                         }
-                        .overlay(alignment: .topTrailing) {
-                            if !selected { TabSignal(module: module, model: model).offset(x: -12, y: 4) }
-                        }
-                        .contentShape(Rectangle())
+                    }
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .overlay(alignment: .top) {
-                    if hovering {
-                        Text(module.title)
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(module.color)
-                            .fixedSize()
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Color(white: 0.12).opacity(0.95), in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.18)))
-                            .offset(y: -34)
-                            .transition(.opacity.combined(with: .offset(y: 4)))
-                            .allowsHitTesting(false)
-                    }
-                }
                 .onHover { inside in
-                    withAnimation(.spring(duration: 0.25)) {
-                        if inside { hovered = module } else if hovered == module { hovered = nil }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        if inside { hovered = tab } else if hovered == tab { hovered = nil }
                     }
                 }
-                .accessibilityLabel(module.title)
+                .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
         }
-        .padding(5)
+        .padding(4)
         .background { GlassShape(strong: false, transparency: model.settings.transparency) }
         .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
     }
 
-    private func pick(_ module: Module) {
-        guard module != model.current else { return }
+    private func pick(_ tab: PanelTab) {
+        guard tab != model.current.tab, let section = model.section(of: tab) else { return }
         if reduceMotion {
-            withAnimation(.easeInOut(duration: 0.2)) { model.module = module }
+            withAnimation(.easeInOut(duration: 0.2)) { model.module = section }
             return
         }
         // The drop stretches while it travels, then settles with a bounce.
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.62)) { model.module = module }
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.7)) { model.module = section }
         withAnimation(.easeOut(duration: 0.12)) { stretch = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.45)) { stretch = false }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.5)) { stretch = false }
         }
     }
 }
 
-/// What a tab shows of the module behind it, without opening it.
+/// What waits in a section, shown on its tab or next to its name without opening it.
 private struct TabSignal: View {
     let module: Module
     @ObservedObject var model: Model

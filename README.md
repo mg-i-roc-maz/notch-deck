@@ -7,7 +7,7 @@ On screens without a notch, touch the top edge at the centre. Italian or English
 
 The NotchDeck icon in the menu bar holds Open at login, updates and Quit. Next to it appears what is going on: a focus session, a guided break, a VPN connecting, an update or the sleep timer with the time left, and the connected VPNs. When there is more than one they take turns, sliding up every few seconds; the menu lists them all.
 
-Move between sections with the icon bar at the bottom of the panel. Each section has its own colour: the selected tab takes it, hovering a tab shows its name, and a tab can show what waits inside (a meeting about to start, overdue tasks, a Health reminder, files on the shelf, a VPN connecting, a translation on its way). Each section can be turned on or off in **Settings** (the gear icon).
+Five tabs at the bottom of the panel, each with its icon and name: **Dashboard** (dashboard, day progress), **Agenda** (calendar, to do, notes), **Health** (health, screen time), **Tools** (shelf, language) and **Mac** (system, develop). The names at the top switch between the sections of the open tab, and a tab reopens on the section you used last. A tab can show what waits inside (a meeting about to start, overdue tasks, a Health reminder, files on the shelf, a VPN connecting, a translation on its way). The gear at the top right opens **Settings**, where each section can be turned on or off; a tab with no section left goes away.
 
 **Quick add**, at the bottom left of every section, writes down a thought without leaving where you are: pick To do (goes to Reminders), Note (a new note) or Jotting (a line added to the "Jottings" note) and press Return. ⌃⌥N does the same from any app; ⌘1, ⌘2 and ⌘3 change the kind, Esc closes.
 

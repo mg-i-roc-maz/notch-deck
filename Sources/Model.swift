@@ -6,6 +6,7 @@ final class Model: ObservableObject {
     @Published var module = Module(rawValue: UserDefaults.standard.string(forKey: "module") ?? "") ?? (UserDefaults.standard.string(forKey: "tab") == "dev" ? .dev : .today) {
         didSet {
             UserDefaults.standard.set(module.rawValue, forKey: "module")
+            if let tab = module.tab { UserDefaults.standard.set(module.rawValue, forKey: "section." + tab.rawValue) }
             refresh()
         }
     }
@@ -60,6 +61,13 @@ final class Model: ObservableObject {
 
     /// The module on screen: the saved one, or the first enabled one if it was turned off.
     var current: Module { settings.isOn(module) ? module : settings.enabled.first ?? .settings }
+
+    /// Where a tab opens: the section used last in it, or its first one.
+    func section(of tab: PanelTab) -> Module? {
+        let on = settings.sections(tab)
+        let last = UserDefaults.standard.string(forKey: "section." + tab.rawValue).flatMap(Module.init)
+        return last.flatMap { on.contains($0) ? $0 : nil } ?? on.first
+    }
 
     /// Data is refreshed only while the panel is on screen.
     func opened() {

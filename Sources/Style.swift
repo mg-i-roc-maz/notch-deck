@@ -4,7 +4,7 @@ import SwiftUI
 // rings that draw themselves, a timeline of done, now and next, and tiles that lift under the pointer.
 
 extension Module {
-    /// The section's own colour: the banner, the header pill, its tab in the icon bar.
+    /// The section's own colour: the banner, the header pill, the signals on its tab.
     var color: Color {
         switch self {
         case .today: return .blue
