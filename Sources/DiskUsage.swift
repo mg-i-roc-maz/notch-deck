@@ -1,6 +1,8 @@
+import CoreServices
 import SwiftUI
 
 /// The cache report in the System module: heaviest cache folders, moved to the Trash on request,
+/// the apps not opened for months, moved there too,
 /// and, when Docker is installed, its images, containers, volumes and build cache, pruned on request.
 @MainActor
 final class DiskUsage: ObservableObject {
@@ -19,6 +21,7 @@ final class DiskUsage: ObservableObject {
         scanning = true
         message = ""
         scanDocker()
+        scanApps()
         let home = home
         Task.detached {
             let found = DiskScan.scan(home: home)
@@ -73,6 +76,93 @@ final class DiskUsage: ObservableObject {
     nonisolated private static func countTrash() -> Int? {
         let result = runTool("/usr/bin/osascript", ["-e", "tell application \"Finder\" to count items of trash"])
         return result.status == 0 ? Int(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) : nil
+    }
+
+    // MARK: Unused apps
+
+    @Published private var apps: [UnusedApp] = []
+    @Published private(set) var appsScanned = false
+    @Published private(set) var appsBusy = false
+    /// How long an app must have been left alone to be listed; what is no longer listed is no longer chosen.
+    @Published var appMonths = 6 { didSet { appsSelected.formIntersection(unusedApps.map(\.id)) } }
+    @Published var appsSelected: Set<String> = []
+
+    var unusedApps: [UnusedApp] {
+        let cutoff = UnusedApps.cutoff(months: appMonths)
+        return apps.filter { $0.since < cutoff }
+    }
+    var appsSelectedBytes: Int64 { unusedApps.filter { appsSelected.contains($0.id) }.reduce(0) { $0 + $1.size } }
+
+    func scanApps() {
+        guard !appsBusy else { return }
+        appsBusy = true
+        let folders = [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")]
+        Task.detached {
+            // Without the list of processes an app in use could look unused: then nothing is listed.
+            let found = UnusedApps.executables().map {
+                UnusedApps.scan(UnusedApps.installed(in: folders), before: UnusedApps.cutoff(months: UnusedApps.months[0]),
+                                executables: $0, lastOpened: Self.lastOpened, installed: Self.installedOn)
+            } ?? []
+            await MainActor.run {
+                self.apps = found
+                self.appsSelected.formIntersection(self.unusedApps.map(\.id))
+                self.appsBusy = false
+                self.appsScanned = true
+            }
+        }
+    }
+
+    /// Moves the chosen apps to the Trash; one opened since the scan stays where it is.
+    func trashApps() {
+        let chosen = unusedApps.filter { appsSelected.contains($0.id) }
+        guard !appsBusy, !chosen.isEmpty else { return }
+        appsSelected = []
+        appsBusy = true
+        message = ""
+        Task.detached {
+            let running = UnusedApps.executables()
+            let idle = chosen.filter { app in running.map { !UnusedApps.isRunning(app.url, $0) } ?? false }
+            var refused: [String] = []
+            for app in idle {
+                do { try FileManager.default.trashItem(at: app.url, resultingItemURL: nil) } catch { refused.append(app.url.path) }
+            }
+            // App Store apps belong to the system: Finder moves them, asking for an administrator password once for all.
+            if !refused.isEmpty {
+                let script = """
+                on run argv
+                set found to {}
+                repeat with p in argv
+                set end of found to (POSIX file (contents of p)) as alias
+                end repeat
+                with timeout of 300 seconds
+                tell application "Finder" to delete found
+                end timeout
+                end run
+                """
+                _ = runTool("/usr/bin/osascript", ["-e", script] + refused, timeout: 300)
+            }
+            let moved = idle.filter { !FileManager.default.fileExists(atPath: $0.url.path) }
+            let count = Self.countTrash()
+            await MainActor.run {
+                self.apps.removeAll { moved.contains($0) }
+                self.trashCount = count
+                self.appsBusy = false
+                let failed = chosen.count - moved.count
+                self.message = L("App nel Cestino: \(moved.count) (\(gigabytes(moved.reduce(0) { $0 + $1.size })))",
+                                 "Apps in the Trash: \(moved.count) (\(gigabytes(moved.reduce(0) { $0 + $1.size })))")
+                    + (failed > 0 ? L(" · \(failed) non spostate", " · \(failed) not moved") : "")
+            }
+        }
+    }
+
+    /// From Spotlight, as Finder's "Last opened"; nil when it has no record.
+    nonisolated private static func lastOpened(_ url: URL) -> Date? {
+        guard let item = MDItemCreateWithURL(nil, url as CFURL) else { return nil }
+        return MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date
+    }
+
+    nonisolated private static func installedOn(_ url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate
     }
 
     // MARK: Docker

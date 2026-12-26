@@ -70,6 +70,59 @@ SWIFT
 xcrun swiftc Sources/DiskScan.swift build/main.swift -o build/disk-test
 build/disk-test
 rm build/disk-test build/main.swift
+# Check the unused apps: old, not running, longest unused first; links and uninstallers never listed.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+let fm = FileManager.default
+let root = fm.temporaryDirectory.appendingPathComponent("notchdeck-apps-\(getpid())")
+defer { try? fm.removeItem(at: root) }
+for name in ["Old.app", "Older.app", "Recent.app", "Running.app", "Never.app", "New.app", "Unknown.app", "Vendor/Inside.app", "Vendor/Uninstall Inside.app", "Old.app/Contents/Helper.app"] {
+    let folder = root.appendingPathComponent(name + "/Contents")
+    try! fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    try! Data(count: 10_000).write(to: folder.appendingPathComponent("a"))
+}
+try! fm.createSymbolicLink(at: root.appendingPathComponent("Link.app"), withDestinationURL: root.appendingPathComponent("Old.app"))
+let now = Date()
+func ago(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }
+let opened = ["Old": ago(200), "Older": ago(400), "Recent": ago(5), "Running": ago(300), "Inside": ago(250)]
+let added = ["Old": ago(1), "Recent": ago(900), "Never": ago(500), "New": ago(2)]
+func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
+let apps = UnusedApps.installed(in: [root, root.appendingPathComponent("missing")])
+precondition(apps.count == 8, "\(apps)")
+let running = apps.first { name($0) == "Running" }!.path + "/Contents/Library/helper"
+let found = UnusedApps.scan(apps, before: UnusedApps.cutoff(months: 3, now: now), executables: ["/sbin/launchd", running],
+                            lastOpened: { opened[name($0)] }, installed: { added[name($0)] })
+precondition(found.map(\.name) == ["Never", "Older", "Inside", "Old"], "\(found)")
+precondition(found.map(\.opened) == [false, true, true, true] && found.allSatisfy { $0.size > 0 })
+precondition(UnusedApps.executables()?.isEmpty == false)
+print("Unused apps ok")
+SWIFT
+xcrun swiftc Sources/UnusedApps.swift Sources/DiskScan.swift Sources/Shell.swift build/main.swift -o build/apps-test
+build/apps-test
+rm build/apps-test build/main.swift
+# Check the memory report: helpers count with their app, tools by name, heaviest first.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+let output = """
+    1  1000 /sbin/launchd
+   20  5000 /Applications/My Browser.app/Contents/MacOS/My Browser
+  210  7000 /Applications/My Browser.app/Contents/Frameworks/Helper (Tab).app/Contents/MacOS/Helper (Tab)
+   30  2000 /opt/homebrew/bin/node
+   31  3000 node
+   40     0 (zombie)
+broken line
+"""
+let users = MemoryScan.group(output) { $0 == 1 ? 9_000_000 : nil }
+precondition(users.map(\.name) == ["My Browser", "launchd", "node"], "\(users)")
+precondition(users[0].id == "/Applications/My Browser.app" && users[0].bytes == 12_000 * 1024 && users[0].pids == [20, 210])
+precondition(users[1].bytes == 9_000_000 && users[2].pids == [30, 31])
+precondition(MemoryScan.group(output, limit: 1) { _ in nil }.count == 1)
+precondition(!MemoryScan.group(MemoryScan.processes()) { _ in nil }.isEmpty)
+print("Memory report ok")
+SWIFT
+xcrun swiftc Sources/MemoryScan.swift Sources/Shell.swift build/main.swift -o build/memory-test
+build/memory-test
+rm build/memory-test build/main.swift
 # Check how Docker's report is read: sizes in powers of 1000, the percentage after the reclaimable space.
 cat > build/main.swift <<'SWIFT'
 import Foundation
