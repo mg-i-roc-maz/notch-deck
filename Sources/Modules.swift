@@ -188,7 +188,7 @@ final class Settings: ObservableObject {
     var enabled: [Module] { Module.allCases.filter(isOn) }
     func sections(_ tab: PanelTab) -> [Module] { tab.sections.filter(isOn) }
     /// A tab with every section turned off goes away.
-    var tabs: [Tab] { PanelTab.allCases.filter { !sections($0).isEmpty } }
+    var tabs: [PanelTab] { PanelTab.allCases.filter { !sections($0).isEmpty } }
 
     func set(_ module: Module, _ on: Bool) {
         guard module != .settings else { return }

@@ -65,7 +65,7 @@ final class Model: ObservableObject {
     /// Where a tab opens: the section used last in it, or its first one.
     func section(of tab: PanelTab) -> Module? {
         let on = settings.sections(tab)
-        let last = UserDefaults.standard.string(forKey: "section." + tab.rawValue).flatMap(Module.init)
+        let last = UserDefaults.standard.string(forKey: "section." + tab.rawValue).flatMap { Module(rawValue: $0) }
         return last.flatMap { on.contains($0) ? $0 : nil } ?? on.first
     }
 
