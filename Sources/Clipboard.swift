@@ -53,6 +53,8 @@ final class Clipboard: ObservableObject {
     /// Just put back on the clipboard, for the moment the confirmation stays on screen.
     @Published private(set) var confirmed: UUID?
     @Published private(set) var problem: String?
+    /// Asking whether to clear the history.
+    @Published var clearing = false
     /// macOS is set to refuse, or to ask every time, when an app reads what others copied.
     @Published private(set) var restricted = false
     /// Closes the panel; with true, then pastes in the app in front.
@@ -159,6 +161,7 @@ final class Clipboard: ObservableObject {
     func reset() {
         fromShortcut = false
         wantsFocus = false
+        clearing = false
         problem = nil
         if !query.isEmpty { query = "" }
         selected = nil
@@ -280,7 +283,6 @@ struct ClipboardView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var capture: Capture
     @FocusState private var searching: Bool
-    @State private var clearing = false
     /// Where the pointer was at the last key press: a row that scrolls under a still pointer is not a choice.
     @State private var pointer = NSPoint.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -296,7 +298,7 @@ struct ClipboardView: View {
                            help: settings.clipPaused ? L("Riprendi a registrare", "Resume recording") : L("Metti in pausa", "Pause recording")) {
                     settings.clipPaused.toggle()
                 }
-                IconButton(symbol: "trash", help: L("Svuota la cronologia", "Clear the history")) { clearing = true }
+                IconButton(symbol: "trash", help: L("Svuota la cronologia", "Clear the history")) { clipboard.clearing = true }
                     .disabled(!clipboard.history.clips.contains { !$0.pinned })
             }
             banner(current)
@@ -399,18 +401,17 @@ struct ClipboardView: View {
     }
 
     @ViewBuilder private func banner(_ current: Clip?) -> some View {
-        if clearing {
+        if clipboard.clearing {
             BannerSlot(key: "clear") {
                 BannerCard(icon: "trash", color: .red, title: L("Svuotare la cronologia?", "Clear the history?"),
                            detail: L("Gli elementi fissati restano", "Pinned entries stay")) {
-                    Chip(title: L("Annulla", "Cancel")) { clearing = false }
+                    Chip(title: L("Annulla", "Cancel")) { clipboard.clearing = false }
                     Chip(title: L("Svuota", "Clear"), color: .red) {
                         clipboard.clear()
-                        clearing = false
+                        clipboard.clearing = false
                     }
                 }
             }
-            .onDisappear { clearing = false }
         } else if let problem = clipboard.problem {
             BannerSlot(key: "problem") {
                 BannerCard(icon: "exclamationmark.triangle", color: .orange, title: L("Copia non riuscita", "Copy failed"), detail: problem) {}
