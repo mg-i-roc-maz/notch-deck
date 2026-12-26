@@ -9,6 +9,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
       - run: bash build.sh
+      - run: ditto -c -k --keepParent build/NotchDeck.app NotchDeck-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with: {name: app, path: NotchDeck-arm64.zip}
       - name: Drive the app
         run: |
           mkdir -p out drv
