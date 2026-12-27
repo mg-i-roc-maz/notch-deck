@@ -76,7 +76,7 @@ struct PanelView: View {
             VStack(spacing: 10) {
                 SectionBar(model: model)
                 content.environment(\.titleAbove, true)
-                    .frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
+                    .frame(minHeight: model.current == .today ? 262 : 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
                 UpdateRow(updater: model.updater, capture: model.capture)
             }
             .padding(16)
@@ -89,6 +89,8 @@ struct PanelView: View {
                 if model.settings.isOn(.shelf) { model.module = .shelf }
                 return true
             } isTargeted: { model.dropTargeted = $0 }
+            // Above the tab bar, so the details of an event can open over it.
+            .zIndex(1)
             // Floats under the panel, over the desktop, so the glass has something to refract.
             TabBar(model: model)
         }

@@ -580,6 +580,8 @@ private struct TileGrid: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
+    /// The camera shows below the tiles, and runs, only once its tile is clicked.
+    @State private var mirror = false
 
     var body: some View {
         let slots = dashboard.current.slots
@@ -587,62 +589,69 @@ private struct TileGrid: View {
         let count = slots.count + (adding ? 1 : 0)
         let twoRows = count > 5
         let columns = twoRows ? (count + 1) / 2 : max(count, 1)
-        let height: CGFloat = twoRows ? 152 : 174
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+        let height: CGFloat = settings.hideWidgetHeaders ? 46 : 64
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(Array(slots.enumerated()), id: \.element) { index, kind in
-                TileCard(kind: kind, index: index, compact: twoRows, model: model, dashboard: dashboard, settings: settings)
+                TileCard(kind: kind, index: index, model: model, dashboard: dashboard, settings: settings, mirror: $mirror)
                     .frame(height: height)
                     .arrive(index)
             }
             if adding { AddTile(dashboard: dashboard).frame(height: height) }
         }
+        if mirror, !dashboard.editing, slots.contains(.mirror) {
+            MirrorView().frame(maxWidth: .infinity).frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 14))
+        }
     }
 }
 
-/// A tile: its name with an arrow, its content, and a button for its quick action where it has one. The whole tile opens its section.
+/// A slim tile: its icon and name, then on one line its value, a short note and a round button for its quick action where it has one.
+/// The whole tile opens its section.
 /// In Customize it wobbles, can be dragged to another place, and takes the tiles let go on it.
 private struct TileCard: View {
     let kind: WidgetKind
     let index: Int
-    let compact: Bool
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
+    @Binding var mirror: Bool
     @State private var hovering = false
     @State private var targeted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selected: Bool { dashboard.editing && dashboard.selection == .tile(index) }
     private var opens: Module? { kind.module.flatMap { settings.isOn($0) ? $0 : nil } }
-    private var open: (() -> Void)? { openAction(kind, opens: opens, model: model) }
+    private var open: (() -> Void)? {
+        if kind == .mirror { return { mirror.toggle() } }
+        return openAction(kind, opens: opens, model: model)
+    }
     private var lit: Bool { hovering && !dashboard.editing && open != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 3) {
             if !settings.hideWidgetHeaders {
-                TileHeader(title: kind.title, open: dashboard.editing ? nil : open)
-            } else if let open, !dashboard.editing {
-                // Without the names, the arrow alone keeps the tile reachable from the keyboard and VoiceOver.
-                TileHeader(title: "", label: kind.title, open: open)
+                TileHeader(kind: kind, named: true, open: dashboard.editing ? nil : open)
             }
-            TileContent(kind: kind, compact: compact, model: model, dashboard: dashboard)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .allowsHitTesting(!dashboard.editing)
-            TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
-                .allowsHitTesting(!dashboard.editing)
+            HStack(spacing: 5) {
+                // Without the names, the icon keeps the tile reachable from the keyboard and VoiceOver.
+                if settings.hideWidgetHeaders { TileHeader(kind: kind, named: false, open: dashboard.editing ? nil : open) }
+                TileContent(kind: kind, model: model, dashboard: dashboard)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
+            }
+            .allowsHitTesting(!dashboard.editing)
         }
-        .padding(12)
+        .padding(.horizontal, 10).padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Content sits on a plain fill: glass is only for the tab bar and the panel.
-        .background(lit ? Color.white.opacity(0.13) : cardColor, in: RoundedRectangle(cornerRadius: 18))
+        .background(lit ? Color.white.opacity(0.13) : cardColor, in: RoundedRectangle(cornerRadius: 14))
         .overlay {
             if selected || targeted {
-                RoundedRectangle(cornerRadius: 18)
+                RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(targeted ? Color.white : Color.blue, style: StrokeStyle(lineWidth: 2, dash: targeted ? [6, 4] : []))
             }
         }
         .overlay(alignment: .topTrailing) { if dashboard.editing { editBadges } }
-        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {
             if dashboard.editing { dashboard.selection = .tile(index) } else { open?() }
         }
@@ -691,35 +700,36 @@ private struct TileCard: View {
     }
 }
 
-/// The name of a tile; a button with an arrow where the tile opens something, so the keyboard reaches it too.
+/// The icon and name of a tile; a button where the tile opens something, so the keyboard reaches it too.
 private struct TileHeader: View {
-    let title: String
-    var label: String?
+    let kind: WidgetKind
+    let named: Bool
     let open: (() -> Void)?
 
     var body: some View {
         if let open {
-            Button(action: open) {
-                HStack(spacing: 4) {
-                    name
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("Apri \(label ?? title)", "Open \(label ?? title)"))
+            Button(action: open) { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Apri \(kind.title)", "Open \(kind.title)"))
         } else {
-            name
+            label.accessibilityElement(children: .ignore).accessibilityLabel(kind.title)
         }
     }
 
-    private var name: some View {
-        Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.9)
+    private var label: some View {
+        HStack(spacing: 5) {
+            Image(systemName: kind.icon).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(kind.module?.color ?? .white).frame(width: 14)
+            if named {
+                Text(kind.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 14)
     }
 }
 
-/// The quick action at the bottom of a tile that has one.
+/// The quick action at the end of a tile that has one.
 private struct TileButtons: View {
     let kind: WidgetKind
     @ObservedObject var model: Model
@@ -750,33 +760,36 @@ private struct TileButtons: View {
 
     var body: some View {
         if let quick {
-            HStack(spacing: 6) {
-                TileButton(help: kind == .water ? L("+1 bicchiere", "+1 glass") : quick.title, action: quick.run) {
-                    Label(quick.title, systemImage: quick.symbol).lineLimit(1)
-                }
-                if kind == .pomodoro {
-                    TileButton(help: L("Azzera", "Reset"), action: { focus.reset() }) { Image(systemName: "arrow.counterclockwise") }
-                        .frame(width: 34)
+            HStack(spacing: 4) {
+                TileButton(symbol: quick.symbol, help: kind == .water ? L("+1 bicchiere", "+1 glass") : quick.title, action: quick.run)
+                    .contextMenu {
+                        if kind == .water { Button(L("Togli un bicchiere", "Remove a glass")) { model.health.water(-1) } }
+                        if kind == .nowPlaying {
+                            Button(L("Precedente", "Previous")) { media.command(.previous) }
+                            Button(L("Successivo", "Next")) { media.command(.next) }
+                        }
+                    }
+                if kind == .pomodoro, focus.running || focus.remaining < FocusTimer.length {
+                    TileButton(symbol: "arrow.counterclockwise", help: L("Azzera", "Reset")) { focus.reset() }
                 }
             }
         }
     }
 }
 
-/// A button at the bottom of a tile: lighter under the pointer.
-private struct TileButton<Content: View>: View {
+/// A round button at the end of a tile: lighter under the pointer.
+private struct TileButton: View {
+    let symbol: String
     let help: String
     let action: () -> Void
-    @ViewBuilder var content: Content
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            content
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
-                .frame(maxWidth: .infinity).frame(height: 28)
-                .background(Color.white.opacity(hovering ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 9))
-                .contentShape(RoundedRectangle(cornerRadius: 9))
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(Color.white.opacity(hovering ? 0.24 : 0.14), in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
         .onHover { hovering = $0 }
@@ -863,19 +876,18 @@ private struct AddTile: View {
     var body: some View {
         let on = dashboard.selection == .add || targeted
         Button { dashboard.selection = .add } label: {
-            VStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
-                Text(L("Aggiungi o\ntrascina qui", "Add, or\ndrop a tile here")).font(.system(size: 12, weight: .semibold))
-                    .multilineTextAlignment(.center)
+            HStack(spacing: 6) {
+                Image(systemName: "plus").font(.system(size: 14, weight: .semibold))
+                Text(L("Aggiungi o\ntrascina qui", "Add, or\ndrop a tile here")).font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(on ? Color.white : Color.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(targeted ? 0.1 : 0.03), in: RoundedRectangle(cornerRadius: 18))
+            .background(Color.white.opacity(targeted ? 0.1 : 0.03), in: RoundedRectangle(cornerRadius: 14))
             .overlay {
-                RoundedRectangle(cornerRadius: 18)
+                RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(on ? Color.white : Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
             }
-            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(PressStyle())
         .dropDestination(for: String.self) { items, _ in
@@ -1027,43 +1039,50 @@ private struct Suggestions: View {
     }
 }
 
-/// The content of one tile. `compact` when the tiles are on two rows, so a little lower.
+/// The content of one tile, on one line.
 private struct TileContent: View {
     let kind: WidgetKind
-    let compact: Bool
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
 
     var body: some View {
         switch kind {
-        case .events: EventsTile(agenda: model.agenda, compact: compact)
-        case .reminders: TodoTile(agenda: model.agenda, tasks: model.tasks, compact: compact)
-        case .weather: WeatherTile(weather: model.weather, compact: compact)
+        case .events: EventsTile(agenda: model.agenda)
+        case .reminders: TodoTile(agenda: model.agenda)
+        case .weather: WeatherTile(weather: model.weather)
         case .water: WaterTile(health: model.health, settings: model.settings)
         case .limits: LimitsTile(limits: model.limits)
-        case .dev: DevTile(vpn: model.vpn, hosts: model.hosts, terminals: model.terminals, compact: compact)
-        case .screenTime: ScreenTimeTile(screenTime: model.screenTime, compact: compact)
+        case .dev: DevTile(vpn: model.vpn, hosts: model.hosts, terminals: model.terminals)
+        case .screenTime: ScreenTimeTile(screenTime: model.screenTime)
         case .system: SystemTile(system: model.system)
-        case .nowPlaying: MusicTile(media: model.media, compact: compact)
+        case .nowPlaying: MusicTile(media: model.media)
         case .shelf: ShelfTile(shelf: model.shelf)
         case .pomodoro: FocusTile(focus: model.focus)
         case .note: NoteTile(model: model)
         case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard)
         case .shortcuts: ShortcutsWidget(dashboard: dashboard)
-        case .quickActions: QuickActionsWidget(actions: model.quickActions).scaleEffect(0.8, anchor: .topLeading)
+        case .quickActions: QuickActionsWidget(actions: model.quickActions)
         case .quote: QuoteWidget()
-        case .mirror: MirrorView().clipShape(RoundedRectangle(cornerRadius: 10))
-        case .mail: MailTile(mail: model.mail, compact: compact)
+        case .mirror: Small(L("Clic per aprire", "Click to open"))
+        case .mail: MailTile(mail: model.mail)
         case .dayProgress, .empty: Color.clear
         }
     }
 }
 
-/// The large figure of a tile.
-private struct Figure: View {
-    let text: String
+/// The value of a tile and a short note next to it.
+private struct Glance: View {
+    let value: String
+    var note = ""
+    var color = Color.white
+    var noteColor = Color.secondary
     var body: some View {
-        Text(text).font(.system(size: 26, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(value).font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
+            if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(noteColor).lineLimit(1) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1073,180 +1092,56 @@ private struct Small: View {
     var body: some View { Text(text).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
 }
 
-private struct DotRow: View {
-    let color: Color
-    let text: String
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-        }
-    }
-}
-
-private struct MiniBar: View {
-    let label: String
-    let percent: Double?
-    let color: Color
-    var body: some View {
-        VStack(spacing: 3) {
-            HStack {
-                Text(label)
-                Spacer(minLength: 2)
-                Text(percent.map { "\(Int($0.rounded()))%" } ?? "–").monospacedDigit()
-            }
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-            GeometryReader { space in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12))
-                    Capsule().fill(color).frame(width: space.size.width * min(max(percent ?? 0, 0), 100) / 100)
-                }
-            }
-            .frame(height: 5)
-        }
-    }
-}
-
-/// A limit as a ring that fills up, with the percentage inside.
-private struct LimitRing: View {
-    let label: String
-    let percent: Double?
-    let color: Color
-    var body: some View {
-        VStack(spacing: 3) {
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.14), lineWidth: 4)
-                Circle().trim(from: 0, to: min(max((percent ?? 0) / 100, 0), 1))
-                    .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text(percent.map { "\(Int($0.rounded()))" } ?? "–").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-            }
-            .frame(width: 38, height: 38)
-            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label) \(percent.map { "\(Int($0.rounded()))%" } ?? "–")")
-    }
-}
-
 private struct EventsTile: View {
     @ObservedObject var agenda: Agenda
-    let compact: Bool
-    var body: some View {
-        let left = agenda.meetings
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Figure(text: "\(left.count)")
-                Small(L("oggi", "today"))
-            }
-            Spacer(minLength: 0)
-            if left.isEmpty { Small(L("Nient'altro oggi", "Nothing else today")) }
-            ForEach(left.prefix(compact ? 2 : 3)) { item in
-                DotRow(color: item.color, text: "\(timeText(item.start ?? Date())) \(item.title)")
-            }
-        }
-    }
+    var body: some View { Glance(value: "\(agenda.meetings.count)", note: L("oggi", "today")) }
 }
 
-/// Today's reminders (the overdue ones first, in red), a line, then tomorrow's.
+/// Today's reminders, the overdue ones included and pointed out.
 private struct TodoTile: View {
     @ObservedObject var agenda: Agenda
-    let tasks: Tasks
-    let compact: Bool
     var body: some View {
-        let calendar = Calendar.current
-        let open = agenda.reminders.filter { !$0.done }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
-        let today = open.filter { item in item.overdue || item.start.map(calendar.isDateInToday) ?? false }
-        let tomorrow = open.filter { item in !item.overdue && (item.start.map(calendar.isDateInTomorrow) ?? false) }
-        // The rows that fit: today takes what it needs, leaving at least one row to tomorrow.
-        let rows = compact ? 3 : 4
-        let todayRows = min(max(today.count, 1), rows - 1)
-        let tomorrowRows = max(1, rows - todayRows)
-        VStack(alignment: .leading, spacing: 3) {
-            section(L("Oggi", "Today"), today, rows: todayRows, empty: L("Niente per oggi", "Nothing for today"))
-            Divider().overlay(Color.white.opacity(0.25)).padding(.vertical, 1)
-            section(L("Domani", "Tomorrow"), tomorrow, rows: tomorrowRows, empty: L("Niente per domani", "Nothing for tomorrow"))
-            Spacer(minLength: 0)
-        }
-    }
-
-    @ViewBuilder private func section(_ title: String, _ items: [Item], rows: Int, empty: String) -> some View {
-        HStack(spacing: 4) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            Text("\(items.count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(items.contains(where: \.overdue) ? Color.orange : Color.secondary)
-            Spacer(minLength: 0)
-            if items.count > rows { Text("+\(items.count - rows)").font(.system(size: 11)).foregroundStyle(.secondary) }
-        }
-        if items.isEmpty { Small(empty).lineLimit(1) }
-        ForEach(items.prefix(rows)) { item in
-            Button { tasks.toggle(item) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "circle").font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(item.overdue ? Color.red : Color.orange)
-                    Text(item.title).font(.system(size: 11)).lineLimit(1)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(L("Completa", "Complete"))
+        let open = agenda.reminders.filter { !$0.done }
+        let overdue = open.filter(\.overdue).count
+        let today = open.filter { item in item.overdue || item.start.map(Calendar.current.isDateInToday) ?? false }
+        if overdue > 0 {
+            Glance(value: "\(today.count)", note: L(overdue == 1 ? "1 scaduto" : "\(overdue) scaduti", "\(overdue) overdue"), noteColor: .orange)
+        } else {
+            Glance(value: "\(today.count)", note: L("oggi", "today"))
         }
     }
 }
 
-/// Unread mail of the profile's account, with the latest senders.
+/// Unread mail of the profile's account.
 private struct MailTile: View {
     @ObservedObject var mail: Mail
-    let compact: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Figure(text: mail.unread.map(String.init) ?? "–")
-                Small(L("non lette", "unread"))
-            }
-            Text(mail.account ?? L("Tutte le caselle", "All inboxes")).font(.system(size: 11))
-                .foregroundStyle(.secondary).lineLimit(1)
-            Spacer(minLength: 0)
-            if !mail.running {
-                Small(L("Mail è chiusa", "Mail is closed"))
-            } else if mail.unread == nil && mail.reading {
-                Small(L("Lettura…", "Reading…"))
-            } else if mail.unread == nil {
-                Small(L("Account non letto: controlla Impostazioni", "Account not read: check Settings"))
-            } else if mail.messages.isEmpty {
-                Small(L("Nessun messaggio da leggere", "Nothing to read"))
-            }
-            ForEach(mail.messages.prefix(compact ? 1 : 2)) { message in
-                HStack(spacing: 5) {
-                    Text(message.sender).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
-                    Text(message.subject).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
+        if let unread = mail.unread {
+            Glance(value: "\(unread)", note: L("non lette", "unread"))
+        } else if !mail.running {
+            Small(L("Mail è chiusa", "Mail is closed"))
+        } else if mail.reading {
+            Small(L("Lettura…", "Reading…"))
+        } else {
+            Small(L("Non letto: controlla Impostazioni", "Not read: check Settings"))
         }
     }
 }
 
 private struct WeatherTile: View {
     @ObservedObject var weather: Weather
-    let compact: Bool
     var body: some View {
         if let now = weather.now {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .top, spacing: 4) {
-                    Figure(text: "\(Int(now.temperature.rounded()))°")
-                    Spacer(minLength: 0)
-                    Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 24))
+            HStack(spacing: 5) {
+                Glance(value: "\(Int(now.temperature.rounded()))°").fixedSize()
+                // The words where they fit, or else the symbol.
+                ViewThatFits(in: .horizontal) {
+                    Text(now.text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                    Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 14))
+                        .accessibilityLabel(now.text)
                 }
-                Small(now.text)
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    Label("\(Int(now.high.rounded()))°", systemImage: "arrow.up")
-                    Label("\(Int(now.low.rounded()))°", systemImage: "arrow.down")
-                }
-                .font(.system(size: 11, weight: .semibold))
-                if !compact { Text(weather.place).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
             }
+            .help("\(now.text) · ↑ \(Int(now.high.rounded()))° ↓ \(Int(now.low.rounded()))° · \(weather.place)")
         } else {
             Small(weather.problem ?? L("Caricamento…", "Loading…"))
         }
@@ -1256,222 +1151,88 @@ private struct WeatherTile: View {
 private struct WaterTile: View {
     @ObservedObject var health: Health
     @ObservedObject var settings: Settings
-    var body: some View {
-        let done = health.today.water
-        let goal = max(settings.waterGoal, 1)
-        let drops = min(goal, 8)
-        let full = goal <= 8 ? done : Int(Double(done) / Double(goal) * 8)
-        VStack(alignment: .leading, spacing: 4) {
-            Figure(text: "\(done)/\(goal)")
-            Spacer(minLength: 0)
-            Button { health.water(1) } label: {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 3) {
-                    ForEach(0..<drops, id: \.self) { index in
-                        Image(systemName: "drop.fill").font(.system(size: 13))
-                            .foregroundStyle(index < full ? Color(red: 0.75, green: 0.94, blue: 1) : Color.white.opacity(0.18))
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .help(L("+1 bicchiere", "+1 glass"))
-            .accessibilityLabel(L("Aggiungi un bicchiere d'acqua", "Add a glass of water"))
-            .contextMenu { Button(L("Togli un bicchiere", "Remove a glass")) { health.water(-1) } }
-        }
-    }
+    var body: some View { Glance(value: "\(health.today.water)/\(max(settings.waterGoal, 1))") }
 }
 
+/// The limit closest to its end, Claude's or Codex's.
 private struct LimitsTile: View {
     @ObservedObject var limits: Limits
     var body: some View {
-        let claude = limits.claude.limits.first
-        let codex = limits.codex.limits.first
-        let top = [claude?.percent, codex?.percent].compactMap { $0 }.max()
-        VStack(alignment: .leading, spacing: 4) {
-            Figure(text: top.map { "\(Int($0.rounded()))%" } ?? "–")
-            Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                LimitRing(label: "Claude", percent: claude?.percent, color: tint(claude))
-                LimitRing(label: "Codex", percent: codex?.percent, color: tint(codex))
-            }
+        let known = [("Claude", limits.claude.limits.first?.percent), ("Codex", limits.codex.limits.first?.percent)]
+            .compactMap { name, percent in percent.map { (name: name, percent: $0) } }
+        if let top = known.max(by: { $0.percent < $1.percent }) {
+            Glance(value: "\(Int(top.percent.rounded()))%", note: top.name, color: top.percent >= 90 ? .red : .white)
+                .help(known.map { "\($0.name) \(Int($0.percent.rounded()))%" }.joined(separator: " · "))
+        } else {
+            Glance(value: "–")
         }
-    }
-
-    private func tint(_ limit: Limit?) -> Color {
-        guard let limit else { return .white }
-        return limit.percent >= 90 ? .red : .white
     }
 }
 
+/// How many VPNs, hosts profiles and commands are on.
 private struct DevTile: View {
     @ObservedObject var vpn: VPN
     @ObservedObject var hosts: Hosts
     @ObservedObject var terminals: Terminals
-    let compact: Bool
-
-    private struct Row: Identifiable {
-        let id: String
-        let color: Color
-        let text: String
-    }
-
-    private var rows: [Row] {
-        var rows: [Row] = []
-        for connection in vpn.connections where connection.state != .off {
-            rows.append(Row(id: "vpn-" + connection.id, color: connection.state == .on ? Module.dev.color : .orange, text: connection.name))
-        }
-        for profile in hosts.profiles where profile.active {
-            rows.append(Row(id: "hosts-" + profile.id, color: .orange, text: "Hosts: \(profile.name)"))
-        }
-        for session in terminals.sessions where session.busy {
-            rows.append(Row(id: "tty-" + session.id, color: .gray, text: session.command))
-        }
-        return rows
-    }
-
     var body: some View {
-        let rows = self.rows
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Figure(text: "\(rows.count)")
-                Small(L("attivi", "active"))
-            }
-            Spacer(minLength: 0)
-            if rows.isEmpty { Small(L("Nessuna VPN, profilo o comando attivo", "No VPN, profile or command running")) }
-            ForEach(rows.prefix(compact ? 2 : 3)) { row in DotRow(color: row.color, text: row.text) }
-        }
+        let networks = vpn.connections.filter { $0.state != .off }.map(\.name)
+        let profiles = hosts.profiles.filter(\.active).map { "Hosts: \($0.name)" }
+        let commands = terminals.sessions.filter(\.busy).map(\.command)
+        let names: [String] = networks + profiles + commands
+        Glance(value: "\(names.count)", note: L(names.count == 1 ? "attivo" : "attivi", "active"))
+            .help(names.isEmpty ? L("Nessuna VPN, profilo o comando attivo", "No VPN, profile or command running") : names.joined(separator: "\n"))
     }
 }
 
 private struct ScreenTimeTile: View {
     @ObservedObject var screenTime: ScreenTime
-    let compact: Bool
     var body: some View {
-        let apps = screenTime.topApps
-        let most = max(apps.first?.seconds ?? 1, 1)
-        let height: CGFloat = compact ? 34 : 46
-        VStack(alignment: .leading, spacing: 4) {
-            Figure(text: short(screenTime.total))
-            Spacer(minLength: 0)
-            if apps.isEmpty {
-                Small(L("Ancora niente oggi", "Nothing yet today"))
-            } else {
-                HStack(alignment: .bottom, spacing: 4) {
-                    ForEach(apps, id: \.bundle) { app in
-                        RoundedRectangle(cornerRadius: 3).fill(screenTime.category(app.bundle).color.gradient)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: max(4, height * app.seconds / most))
-                            .help("\(screenTime.name(app.bundle)) · \(durationText(app.seconds))")
-                    }
-                }
-                .frame(height: height, alignment: .bottom)
-            }
-        }
-    }
-
-    private func short(_ seconds: Double) -> String {
-        let minutes = Int(seconds / 60)
-        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)′"
+        let minutes = Int(screenTime.total / 60)
+        Glance(value: minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)′")
     }
 }
 
 private struct SystemTile: View {
     @ObservedObject var system: SystemStats
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Figure(text: "\(Int(system.cpu))%")
-                Small("CPU")
-            }
-            Spacer(minLength: 0)
-            MiniBar(label: "RAM", percent: system.ram, color: Module.system.color)
-            MiniBar(label: L("Disco", "Disk"), percent: system.disk, color: system.disk >= 90 ? .red : Module.system.color)
-        }
+        Glance(value: "\(Int(system.cpu))%", note: "CPU")
+            .help("RAM \(Int(system.ram))% · " + L("Disco", "Disk") + " \(Int(system.disk))%")
     }
 }
 
 private struct MusicTile: View {
     @ObservedObject var media: Media
-    let compact: Bool
     var body: some View {
         if let track = media.track {
-            VStack(alignment: .leading, spacing: 2) {
-                if !compact {
-                    Group {
-                        if let art = track.artwork {
-                            AsyncImage(url: art) { $0.resizable() } placeholder: { Color.white.opacity(0.1) }
-                        } else if let icon = media.icon {
-                            Image(nsImage: icon).resizable()
-                        }
-                    }
-                    .frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 7))
-                }
+            VStack(alignment: .leading, spacing: 0) {
                 Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Text(track.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                Spacer(minLength: 0)
-                HStack(spacing: 14) {
-                    Button { media.command(.previous) } label: { Image(systemName: "backward.fill") }
-                        .accessibilityLabel(L("Precedente", "Previous"))
-                    Button { media.command(.next) } label: { Image(systemName: "forward.fill") }
-                        .accessibilityLabel(L("Successivo", "Next"))
-                }
-                .buttonStyle(.plain).font(.system(size: 13))
             }
+            .help("\(track.title) · \(track.artist)")
         } else {
-            Small(L("Niente in riproduzione in Musica, Spotify o VLC", "Nothing playing in Music, Spotify or VLC"))
+            Small(L("Niente in riproduzione", "Nothing playing"))
         }
     }
 }
 
 private struct ShelfTile: View {
     @ObservedObject var shelf: Shelf
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Figure(text: "\(shelf.files.count)")
-                Small(L("file", shelf.files.count == 1 ? "file" : "files"))
-            }
-            Spacer(minLength: 0)
-            if shelf.files.isEmpty {
-                Small(L("Trascina qui i file da tenere a portata di mano", "Drop files here to keep them at hand"))
-            } else {
-                HStack(spacing: -6) {
-                    ForEach(shelf.files.prefix(4), id: \.self) { url in
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 26, height: 26)
-                    }
-                }
-            }
-        }
-    }
+    var body: some View { Glance(value: "\(shelf.files.count)", note: L("file", shelf.files.count == 1 ? "file" : "files")) }
 }
 
 private struct FocusTile: View {
     @ObservedObject var focus: FocusTimer
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Figure(text: focus.text).monospacedDigit()
-            Small(focus.running ? L("In corso", "Running") : L("Pronto", "Ready"))
-            Spacer(minLength: 0)
-        }
-    }
+    var body: some View { Glance(value: focus.text) }
 }
 
 private struct NoteTile: View {
     @ObservedObject var model: Model
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            TextField(L("Scrivi e premi Invio", "Type and press Return"), text: $model.draft)
-                .textFieldStyle(.plain).font(.system(size: 11))
-                .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
-                .onSubmit { model.saveNote() }
-            ForEach(Array(model.notes.latest.enumerated()), id: \.offset) { _, title in
-                Button { model.module = .notes } label: {
-                    Text(title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                .buttonStyle(.plain)
-            }
-        }
+        TextField(L("Scrivi e Invio", "Type, Return"), text: $model.draft)
+            .textFieldStyle(.plain).font(.system(size: 11))
+            .padding(.horizontal, 7).frame(height: 24)
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+            .onSubmit { model.saveNote() }
     }
 }
 
@@ -1479,20 +1240,25 @@ private struct LauncherWidget: View {
     @ObservedObject var dashboard: Dashboard
     var body: some View {
         let items = dashboard.current.launcher
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 28, maximum: 32), spacing: 6)], alignment: .leading, spacing: 6) {
-            ForEach(items, id: \.self) { path in
-                Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .help(FileManager.default.displayName(atPath: path))
-                .accessibilityLabel(FileManager.default.displayName(atPath: path))
-                .contextMenu {
-                    Button(L("Togli dal lanciatore", "Remove from launcher")) { dashboard.removeFromLauncher(path) }
+        // More apps than fit scroll sideways; the button to add one stays in sight.
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(items, id: \.self) { path in
+                        Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help(FileManager.default.displayName(atPath: path))
+                        .accessibilityLabel(FileManager.default.displayName(atPath: path))
+                        .contextMenu {
+                            Button(L("Togli dal lanciatore", "Remove from launcher")) { dashboard.removeFromLauncher(path) }
+                        }
+                    }
                 }
             }
             Button { dashboard.addToLauncher() } label: {
-                Image(systemName: "plus").frame(width: 28, height: 28).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                Image(systemName: "plus").frame(width: 24, height: 24).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .help(L("Aggiungi app, cartelle o documenti", "Add apps, folders or documents"))
@@ -1506,26 +1272,28 @@ private struct ShortcutsWidget: View {
     @State private var available: [String] = []
     var body: some View {
         let chosen = dashboard.current.shortcuts
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6)], spacing: 6) {
-                ForEach(chosen, id: \.self) { name in
-                    Button { Task.detached { _ = runTool("/usr/bin/shortcuts", ["run", name], timeout: 120) } } label: {
-                        Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                            .frame(maxWidth: .infinity).padding(.vertical, 6)
-                            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(chosen, id: \.self) { name in
+                        Button { Task.detached { _ = runTool("/usr/bin/shortcuts", ["run", name], timeout: 120) } } label: {
+                            Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                                .padding(.horizontal, 8).frame(height: 24)
+                                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { Button(L("Togli", "Remove")) { dashboard.current.shortcuts.removeAll { $0 == name } } }
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu { Button(L("Togli", "Remove")) { dashboard.current.shortcuts.removeAll { $0 == name } } }
                 }
-                Menu {
-                    if available.isEmpty { Text(L("Nessun comando rapido", "No shortcuts")) }
-                    ForEach(available.filter { !chosen.contains($0) }, id: \.self) { name in
-                        Button(name) { dashboard.current.shortcuts.append(name) }
-                    }
-                } label: { Image(systemName: "plus") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .accessibilityLabel(L("Aggiungi comando rapido", "Add shortcut"))
             }
+            Menu {
+                if available.isEmpty { Text(L("Nessun comando rapido", "No shortcuts")) }
+                ForEach(available.filter { !chosen.contains($0) }, id: \.self) { name in
+                    Button(name) { dashboard.current.shortcuts.append(name) }
+                }
+            } label: { Image(systemName: "plus") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(L("Aggiungi comando rapido", "Add shortcut"))
         }
         .task {
             available = await Task.detached {
@@ -1548,10 +1316,8 @@ private struct QuoteWidget: View {
     var body: some View {
         let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
         let quote = Self.quotes[day % Self.quotes.count]
-        VStack(alignment: .leading, spacing: 4) {
-            Text("“\(quote.0)”").font(.system(size: 11, weight: .medium)).italic().lineLimit(5).minimumScaleFactor(0.85)
-            Muted("— \(quote.1)")
-        }
+        Text("“\(quote.0)”").font(.system(size: 11, weight: .medium)).italic().lineLimit(2)
+            .help("“\(quote.0)” — \(quote.1)")
     }
 }
 

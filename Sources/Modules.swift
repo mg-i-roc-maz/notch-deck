@@ -44,9 +44,9 @@ enum Module: String, CaseIterable, Identifiable {
     }
 }
 
-/// The tabs at the bottom of the panel: five places, each with the sections that belong together.
+/// The tabs at the bottom of the panel: six places, each with the sections that belong together.
 enum PanelTab: String, CaseIterable, Identifiable {
-    case dashboard, agenda, health, utility, system
+    case dashboard, agenda, health, utility, system, dev
     var id: String { rawValue }
 
     var sections: [Module] {
@@ -55,7 +55,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .agenda: return [.calendar, .todo, .notes, .day]
         case .health: return [.health]
         case .utility: return [.clipboard, .shelf, .language]
-        case .system: return [.system, .screenTime, .dev]
+        case .system: return [.system, .screenTime]
+        case .dev: return [.dev]
         }
     }
 
@@ -66,6 +67,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .health: return "heart"
         case .utility: return "wrench.and.screwdriver"
         case .system: return Module.system.icon
+        case .dev: return Module.dev.icon
         }
     }
 
@@ -76,6 +78,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .health: return L("Salute", "Health")
         case .utility: return "Utility"
         case .system: return Module.system.title
+        case .dev: return Module.dev.title
         }
     }
 }
