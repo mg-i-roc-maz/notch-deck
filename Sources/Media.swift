@@ -169,44 +169,42 @@ struct QuickActionsWidget: View {
     @ObservedObject var actions: QuickActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                toggle("cup.and.saucer.fill", L("Mantieni sveglio", "Keep awake"), actions.awake) { actions.setAwake(!actions.awake) }
-                toggle("power", L("Apri all'accesso", "Open at login"), actions.openAtLogin) { actions.toggleOpenAtLogin() }
-                Menu {
-                    Section(L("Stop dopo", "Sleep after")) {
-                        ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
-                            Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .sleep) }
-                        }
+        HStack(spacing: 6) {
+            toggle("cup.and.saucer.fill", L("Mantieni sveglio", "Keep awake"), actions.awake) { actions.setAwake(!actions.awake) }
+            toggle("power", L("Apri all'accesso", "Open at login"), actions.openAtLogin) { actions.toggleOpenAtLogin() }
+            Menu {
+                Section(L("Stop dopo", "Sleep after")) {
+                    ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
+                        Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .sleep) }
                     }
-                    Section(L("Spegni dopo", "Shut down after")) {
-                        ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
-                            Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .shutDown) }
-                        }
+                }
+                Section(L("Spegni dopo", "Shut down after")) {
+                    ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
+                        Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .shutDown) }
                     }
-                    if actions.timerEnd != nil { Button(L("Annulla il timer", "Cancel the timer")) { actions.cancelTimer() } }
-                } label: {
-                    Image(systemName: "moon.zzz.fill").font(.system(size: 15))
-                        .frame(width: 36, height: 36)
-                        .background(actions.timerEnd != nil ? Color.indigo : Color.white.opacity(0.1), in: Circle())
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help(L("Timer di stop", "Sleep timer"))
-                .accessibilityLabel(L("Timer di stop", "Sleep timer"))
+                if actions.timerEnd != nil { Button(L("Annulla il timer", "Cancel the timer")) { actions.cancelTimer() } }
+            } label: {
+                Image(systemName: "moon.zzz.fill").font(.system(size: 11))
+                    .frame(width: 24, height: 24)
+                    .background(actions.timerEnd != nil ? Color.indigo : Color.white.opacity(0.1), in: Circle())
             }
-            if let end = actions.timerEnd {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Muted((actions.ending == .sleep ? L("Stop tra ", "Sleep in ") : L("Spegnimento tra ", "Shut down in "))
-                          + durationText(end.timeIntervalSince(context.date)))
-                }
-            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help(timerHelp)
+            .accessibilityLabel(L("Timer di stop", "Sleep timer"))
         }
+    }
+
+    /// When the timer ends, if one is on.
+    private var timerHelp: String {
+        guard let end = actions.timerEnd else { return L("Timer di stop", "Sleep timer") }
+        return (actions.ending == .sleep ? L("Stop alle ", "Sleep at ") : L("Spegnimento alle ", "Shut down at ")) + timeText(end)
     }
 
     private func toggle(_ symbol: String, _ title: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 15))
-                .frame(width: 36, height: 36)
+            Image(systemName: symbol).font(.system(size: 11))
+                .frame(width: 24, height: 24)
                 .background(on ? Color.blue : Color.white.opacity(0.1), in: Circle())
         }
         .buttonStyle(.plain)
