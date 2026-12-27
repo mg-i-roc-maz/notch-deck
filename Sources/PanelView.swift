@@ -76,7 +76,7 @@ struct PanelView: View {
             VStack(spacing: 10) {
                 SectionBar(model: model)
                 content.environment(\.titleAbove, true)
-                    .frame(minHeight: model.current == .today ? 262 : 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
+                    .frame(minHeight: model.current == .today ? nil : 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
                 UpdateRow(updater: model.updater, capture: model.capture)
             }
             .padding(16)

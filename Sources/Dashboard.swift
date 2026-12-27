@@ -719,7 +719,7 @@ private struct TileHeader: View {
     private var label: some View {
         HStack(spacing: 5) {
             Image(systemName: kind.icon).font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(kind.module?.color ?? .white).frame(width: 14)
+                .foregroundStyle(kind == .water ? .cyan : kind.module?.color ?? .white).frame(width: 14)
             if named {
                 Text(kind.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
