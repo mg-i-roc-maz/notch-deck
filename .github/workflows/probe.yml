@@ -45,7 +45,7 @@ jobs:
           if tag=="1" { tab(4); shot("system"); tab(5); shot("develop"); tab(0); shot("back"); click(mid+300,panel().minY+16+30+10+52+10+52+10+13); sleep(2); shot("customize") }
           S
           swiftc k.swift -o k
-          for n in 1 2 3; do
+          for n in 1; do
             u=$(printf "$n%.0s" 1 2 3 4 5 6 7 8); q=$(printf "$n%.0s" 1 2 3 4)
             defaults write $B dashboardProfile "$u-$q-$q-$q-$u$q"; defaults write $B module today
             open build/NotchDeck.app --args -AppleLanguages '(it)'; sleep 4
