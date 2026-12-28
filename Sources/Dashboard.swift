@@ -640,8 +640,8 @@ private struct TileCard: View {
     @Binding var mirror: Bool
     @State private var hovering = false
     @State private var targeted = false
-    /// The size the tile had when its edge was taken.
-    @State private var pulled: TileSize?
+    /// The size the tile had when its edge was taken; it clears itself however the pull ends, cancelled included.
+    @GestureState private var pulled: TileSize?
     /// The size the camera's tile goes back to.
     @State private var before = TileSize.small
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -717,12 +717,16 @@ private struct TileCard: View {
                     TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
             }
-        } else if size == .medium, !spreads {
+        } else if size == .medium, !spreads, !dashboard.editing {
             HStack(spacing: 10) {
                 column(buttons: false).frame(width: 104)
                 TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
-                TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
-                    .frame(minWidth: 24, maxHeight: .infinity, alignment: .bottom)
+                // Kept free without a quick action too: the button in the corner and the large icon are there.
+                ZStack(alignment: .bottomTrailing) {
+                    Color.clear.frame(width: 26)
+                    TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
         } else {
             column(buttons: true)
@@ -777,26 +781,24 @@ private struct TileCard: View {
             .modifier(EdgePointer())
             .gesture(
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .updating($pulled) { _, start, _ in if start == nil { start = size } }
                     .onChanged { value in
                         let start = pulled ?? size
-                        if pulled == nil {
-                            pulled = size
-                            model.pulling = true
-                        }
                         let way = value.translation.width
                         let steps = abs(way) < 26 ? 0 : abs(way) < 120 ? 1 : 2
                         let target = TileSize.allCases[min(max(start.step + (way < 0 ? -steps : steps), 0), 2)]
                         if target != size { resize(target) }
                     }
-                    .onEnded { _ in
-                        pulled = nil
-                        // The pull can end outside the panel: time to come back before it closes.
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            model.pulling = false
-                        }
-                    }
             )
+            .onChange(of: pulled != nil) { _, pulling in
+                if pulling { return model.pulling = true }
+                // The pull can end outside the panel: time to come back before it closes.
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    model.pulling = false
+                }
+            }
+            .onDisappear { model.pulling = false }
             .accessibilityHidden(true)
     }
 

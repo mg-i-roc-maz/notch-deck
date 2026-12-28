@@ -17,10 +17,15 @@ jobs:
           [{"id":"11111111-1111-1111-1111-111111111111","name":"Lavoro","slots":["weather","reminders","water","limits","system","screenTime"],"launcher":["/System/Applications/Calendar.app","/System/Applications/Notes.app","/System/Applications/Maps.app","/System/Applications/Mail.app"],"shortcuts":["Prova"],"auto":false,"from":9,"to":18},
            {"id":"22222222-2222-2222-2222-222222222222","name":"Otto","slots":["weather","reminders","water","limits","system","events","pomodoro","screenTime"],"launcher":["/System/Applications/Calendar.app","/System/Applications/Notes.app","/System/Applications/Maps.app","/System/Applications/Mail.app"],"shortcuts":["Prova"],"auto":false,"from":9,"to":18,"glow":"soft","big":"system","bigSize":"medium"},
            {"id":"33333333-3333-3333-3333-333333333333","name":"Altre","slots":["mirror","launcher","shortcuts","quickActions","note","quote","nowPlaying","mail"],"launcher":["/System/Applications/Calendar.app","/System/Applications/Notes.app","/System/Applications/Maps.app","/System/Applications/Mail.app"],"shortcuts":["Prova"],"auto":false,"from":9,"to":18,"glow":"full","solid":true,"big":"quickActions","bigSize":"large"},
-           {"id":"44444444-4444-4444-4444-444444444444","name":"Cinque","slots":["weather","water","system","pomodoro","note"],"launcher":["/System/Applications/Calendar.app","/System/Applications/Notes.app","/System/Applications/Maps.app","/System/Applications/Mail.app"],"shortcuts":["Prova"],"auto":false,"from":9,"to":18,"big":"water","bigSize":"large"},
+           {"id":"44444444-4444-4444-4444-444444444444","name":"Cinque","slots":["weather","reminders","system","pomodoro","note"],"launcher":["/System/Applications/Calendar.app","/System/Applications/Notes.app","/System/Applications/Maps.app","/System/Applications/Mail.app"],"shortcuts":["Prova"],"auto":false,"from":9,"to":18,"big":"weather","bigSize":"large"},
            {"id":"55555555-5555-5555-5555-555555555555","name":"Tre","slots":["weather","water","launcher"],"launcher":["/System/Applications/Calendar.app","/System/Applications/Notes.app","/System/Applications/Maps.app","/System/Applications/Mail.app"],"shortcuts":["Prova"],"auto":false,"from":9,"to":18,"big":"launcher","bigSize":"medium"}]
           J
-          (osascript -e 'tell application "Calendar" to tell calendar 1 to make new event with properties {summary:"Revisione progetto", location:"Sala 2", start date:(current date) + 2400, end date:(current date) + 6000}' || true) & p=$!; sleep 25; kill $p 2>/dev/null || true; pkill -x Calendar || true
+          cat > ev.sh <<'Z'
+          open -a Calendar; sleep 10
+          osascript -e 'tell application "Calendar"' -e 'if (count of calendars) is 0 then make new calendar with properties {name:"Prova"}' -e 'tell calendar 1' -e 'make new event with properties {summary:"Revisione progetto", location:"Sala 2", start date:(current date) + 1500, end date:(current date) + 3600}' -e 'end tell' -e 'end tell'
+          open -a Reminders; sleep 8
+          osascript -e 'tell application "Reminders"' -e 'make new reminder with properties {name:"Rapportino", due date:(current date) - 86400}' -e 'make new reminder with properties {name:"Chiamare Luca", due date:(current date) + 600}' -e 'make new reminder with properties {name:"Ordine materiale"}' -e 'end tell'
+          Z
           B=it.rocco.notchdeck
           defaults write $B dashboardTiles -bool true; defaults write $B workStart -int 0; defaults write $B workEnd -int 24
           defaults write $B dashboardProfile 11111111-1111-1111-1111-111111111111
@@ -48,15 +53,17 @@ jobs:
           func drag(_ a:(CGFloat,CGFloat),_ dx:CGFloat){ move(a.0,a.1); usleep(300000); let e={(t:CGEventType,x:CGFloat) in CGEvent(mouseEventSource:nil,mouseType:t,mouseCursorPosition:CGPoint(x:x,y:a.1),mouseButton:.left)!.post(tap:.cghidEventTap); usleep(40000)}; e(.leftMouseDown,a.0); for i in 1...20 { e(.leftMouseDragged,a.0+dx*CGFloat(i)/20) }; usleep(700000); e(.leftMouseUp,a.0+dx) }
           if tag=="1" {
             let h=at(3,0,60,30); move(h.0,h.1); usleep(700000); shot("hover")
-            let g=at(3,0,127,36); drag(g,50); shot("pulled-medium"); print("panel",panel())
+            let g=at(3,0,127,36); drag(g,50); sleep(1); shot("pulled-medium"); move(mid,60); sleep(1); shot("pulled-away"); move(mid,650); sleep(4); print("closed",panel()); ensure()
             let m=at(2,0,60,30); move(m.0,m.1); usleep(600000); let b=at(3,0,131-19+0,19); click(b.0,b.1); sleep(1); shot("large"); print("panel",panel())
             move(mid,60); sleep(1); shot("large-still")
           }
           if tag=="3" { let q=at(2,1,60,30); move(q.0,q.1); sleep(1); shot("solid-hover") }
           for i in 0..<1 { _ = i; if tag=="2" { click(mid+344-13,y0+232+10+14); sleep(2); shot("customize") } }
+          if tag=="4" { let q=at(2,0,60,30); move(q.0,q.1); usleep(600000); let b=at(2,0,112,19); click(b.0,b.1); sleep(1); shot("second-large") }
           if tag=="1" { click(mid+344-13,y0+152+10+14); sleep(2); shot("customize") }
           S
           swiftc k.swift -o k
+          bash ev.sh & p=$!; for t in 1 2 3 4 5; do ./k 0; done; kill $p 2>/dev/null || true; screencapture -x shots/0.png; pkill -x Calendar || true; pkill -x Reminders || true
           for n in 1 2 3 4 5; do
             case $n in 1) c=Miami;; 2) c=Seoul;; 3) c="Los Angeles";; *) c=Roma;; esac; defaults write $B city "$c"; [ $n = 5 ] && defaults write $B hideWidgetHeaders -bool true
             u=$(printf "$n%.0s" 1 2 3 4 5 6 7 8); q=$(printf "$n%.0s" 1 2 3 4)
