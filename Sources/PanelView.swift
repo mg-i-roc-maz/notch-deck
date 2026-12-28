@@ -81,6 +81,13 @@ struct PanelView: View {
             }
             .padding(16)
             .overlay(alignment: .bottomLeading) { CaptureTip(model: model, capture: model.capture).padding(12) }
+            .background {
+                if model.current == .today {
+                    DashboardSky(dashboard: model.dashboard, weather: model.weather, transparency: model.settings.transparency)
+                        .clipShape(RoundedRectangle(cornerRadius: 28))
+                        .transition(.opacity)
+                }
+            }
             // The panel opens under the notch or menu bar, so it is a card with all corners rounded.
             .background(GlassShape(shape: RoundedRectangle(cornerRadius: 28), transparency: model.settings.transparency))
             // Dropping files anywhere on the panel puts them on the shelf.

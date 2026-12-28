@@ -9,8 +9,20 @@ struct Conditions {
     let wind: Double
     let code: Int
     let isDay: Bool
+    /// Every two hours from the second hour ahead, in the city's own time.
+    var hours: [Hour] = []
+    var tomorrow: (high: Double, low: Double)?
 
-    var symbol: String {
+    struct Hour: Identifiable {
+        let id: Double
+        let name: String
+        let temperature: Double
+        let symbol: String
+    }
+
+    var symbol: String { Self.symbol(code, isDay: isDay) }
+
+    static func symbol(_ code: Int, isDay: Bool) -> String {
         switch code {
         case 0: return isDay ? "sun.max.fill" : "moon.stars.fill"
         case 1, 2: return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
@@ -40,24 +52,31 @@ struct Conditions {
     }
 }
 
-/// Current weather from Open-Meteo, which needs no API key. Only the city name set in Settings leaves the Mac.
+/// Current weather, sunrise and sunset from Open-Meteo, which needs no API key. Only the city, or the place, leaves the Mac.
 @MainActor
 final class Weather: ObservableObject {
     @Published private(set) var now: Conditions?
     @Published private(set) var place = ""
     @Published private(set) var problem: String?
+    /// The last sunrise and sunset received, kept for when Open-Meteo cannot be reached.
+    @Published private(set) var daylight: Daylight = {
+        let saved = UserDefaults.standard
+        let rise = saved.double(forKey: "sunrise"), set = saved.double(forKey: "sunset")
+        return set > rise && rise > 0 ? Daylight(sunrise: Date(timeIntervalSince1970: rise), sunset: Date(timeIntervalSince1970: set)) : .usual()
+    }()
     private let settings: Settings
     private var lastRead = Date.distantPast
     private var located: (city: String, latitude: Double, longitude: Double)?
 
     init(settings: Settings) { self.settings = settings }
 
-    private lazy var position = Position { [weak self] in self?.lastRead = .distantPast; self?.refresh() }
+    private lazy var position = Position { [weak self] in self?.lastRead = .distantPast; self?.refresh(asking: false) }
 
     /// A city typed in Settings wins; otherwise the Mac's location, and the time zone's city if location is refused.
-    func refresh() {
+    /// - asking: whether macOS may ask for permission to read the location.
+    func refresh(asking: Bool = true) {
         var city = settings.city.trimmingCharacters(in: .whitespaces)
-        if city.isEmpty, let here = position.current() {
+        if city.isEmpty, let here = position.current(asking: asking) {
             guard Date().timeIntervalSince(lastRead) > 900 || located?.city != here.key else { return }
             lastRead = Date()
             located = (here.key, here.latitude, here.longitude)
@@ -92,8 +111,9 @@ final class Weather: ObservableObject {
         forecast.queryItems = [
             .init(name: "latitude", value: "\(located.latitude)"), .init(name: "longitude", value: "\(located.longitude)"),
             .init(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day"),
-            .init(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
-            .init(name: "timezone", value: "auto"), .init(name: "forecast_days", value: "1"),
+            .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset"),
+            .init(name: "hourly", value: "temperature_2m,weather_code,is_day"), .init(name: "timeformat", value: "unixtime"),
+            .init(name: "timezone", value: "auto"), .init(name: "forecast_days", value: "2"),
         ]
         guard let root = await json(forecast.url!), let current = root["current"] as? [String: Any],
               let daily = root["daily"] as? [String: Any] else {
@@ -101,14 +121,37 @@ final class Weather: ObservableObject {
             return
         }
         func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+        func numbers(_ value: Any?) -> [Double] { (value as? [Any])?.map(number) ?? [] }
+        let highs = numbers(daily["temperature_2m_max"]), lows = numbers(daily["temperature_2m_min"])
         now = Conditions(temperature: number(current["temperature_2m"]),
-                         high: number((daily["temperature_2m_max"] as? [Any])?.first),
-                         low: number((daily["temperature_2m_min"] as? [Any])?.first),
+                         high: highs.first ?? 0,
+                         low: lows.first ?? 0,
                          humidity: Int(number(current["relative_humidity_2m"])),
                          wind: number(current["wind_speed_10m"]),
                          code: Int(number(current["weather_code"])),
-                         isDay: number(current["is_day"]) == 1)
+                         isDay: number(current["is_day"]) == 1,
+                         hours: hours(root), tomorrow: highs.count > 1 && lows.count > 1 ? (highs[1], lows[1]) : nil)
         problem = nil
+        // No sunrise or sunset where the sun stays up, or down, all day: the last ones are kept.
+        if let rise = numbers(daily["sunrise"]).first, let set = numbers(daily["sunset"]).first, rise > 0, set > rise {
+            daylight = Daylight(sunrise: Date(timeIntervalSince1970: rise), sunset: Date(timeIntervalSince1970: set))
+            UserDefaults.standard.set(rise, forKey: "sunrise")
+            UserDefaults.standard.set(set, forKey: "sunset")
+        }
+    }
+
+    private func hours(_ root: [String: Any]) -> [Conditions.Hour] {
+        guard let hourly = root["hourly"] as? [String: Any] else { return [] }
+        func numbers(_ key: String) -> [Double] { (hourly[key] as? [Any])?.map { ($0 as? NSNumber)?.doubleValue ?? 0 } ?? [] }
+        let times = numbers("time"), degrees = numbers("temperature_2m"), codes = numbers("weather_code"), days = numbers("is_day")
+        guard degrees.count == times.count, codes.count == times.count, days.count == times.count else { return [] }
+        let shift = (root["utc_offset_seconds"] as? NSNumber)?.doubleValue ?? 0
+        let now = Date().timeIntervalSince1970
+        return times.indices.filter { times[$0] > now }.enumerated().filter { $0.offset % 2 == 1 }.prefix(5).map { _, index in
+            let hour = Int((times[index] + shift) / 3600) % 24
+            return Conditions.Hour(id: times[index], name: "\(hour)", temperature: degrees[index],
+                                   symbol: Conditions.symbol(Int(codes[index]), isDay: days[index] == 1))
+        }
     }
 
     private func json(_ url: URL) async -> [String: Any]? {
@@ -135,8 +178,8 @@ final class Position: NSObject, CLLocationManagerDelegate {
     }
 
     /// nil until a location arrives, or for good if access is refused.
-    func current() -> Here? {
-        if !started {
+    func current(asking: Bool) -> Here? {
+        if !started, asking || manager.authorizationStatus == .authorizedAlways {
             started = true
             manager.requestWhenInUseAuthorization()
             manager.startUpdatingLocation()
