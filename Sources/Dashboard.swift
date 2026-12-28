@@ -92,6 +92,13 @@ struct Profile: Codable, Identifiable {
     var calendarAccount: String?
     /// The Mail account the Mail tile reads; nil reads every inbox.
     var mailAccount: String?
+    /// The one tile made bigger than the others, and how much.
+    var big: WidgetKind?
+    var bigSize: TileSize?
+    /// The colours of the hour behind the dashboard; nil is the lightest.
+    var glow: Glow?
+    /// Tiles in their own colours instead of glass.
+    var solid: Bool?
 
     func covers(hour: Int) -> Bool { from <= to ? (from..<to).contains(hour) : (hour >= from || hour < to) }
 }
@@ -229,6 +236,14 @@ final class Dashboard: ObservableObject {
         return true
     }
 
+    /// Makes a tile bigger, the only one at a time; small, or no tile, gives the room back to the next event.
+    func resize(_ kind: WidgetKind?, _ size: TileSize) {
+        var profile = current
+        profile.big = size == .small ? nil : kind
+        profile.bigSize = size == .small ? nil : size
+        current = profile
+    }
+
     func removeSelected() {
         guard canRemove, case .tile(let index)? = selection else { return }
         current.slots.remove(at: index)
@@ -252,7 +267,7 @@ final class Dashboard: ObservableObject {
     }
 }
 
-/// The first module: what is happening now, the day on a line, the tiles of the current profile and a few suggestions.
+/// The first module: the day on a line, the mosaic with the next event and the tiles of the current profile, and a few suggestions.
 struct DashboardView: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
@@ -261,26 +276,41 @@ struct DashboardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ContextBanner(agenda: model.agenda, health: model.health)
             // Above the tiles, so the details of an event can open over them.
             DayTimeline(agenda: model.agenda, settings: settings).zIndex(1)
-            header
             TileGrid(model: model, dashboard: dashboard, settings: settings)
+            HStack(spacing: 6) {
+                if dashboard.editing {
+                    Text(L("Trascina per spostare o aggiungere", "Drag to move or add")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 4)
+                } else {
+                    Suggestions(model: model, agenda: model.agenda, health: model.health, system: model.system,
+                                shelf: model.shelf, settings: settings)
+                }
+                ProfileButton(dashboard: dashboard)
+            }
+            .frame(minHeight: 28)
             if dashboard.editing {
-                Catalog(dashboard: dashboard)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            } else {
-                Suggestions(model: model, agenda: model.agenda, health: model.health, system: model.system,
-                            shelf: model.shelf, settings: settings)
+                VStack(spacing: 10) {
+                    Catalog(dashboard: dashboard)
+                    LookPicker(dashboard: dashboard, weather: model.weather)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.35), value: dashboard.editing)
         .animation(reduceMotion ? nil : .spring(duration: 0.35), value: dashboard.current.slots)
+        .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.18), value: dashboard.current.big)
+        .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.18), value: dashboard.current.bigSize)
     }
+}
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            SectionLabel(L("IN EVIDENZA", "AT A GLANCE"))
+/// The current profile and the pencil that opens Customize, at the end of the last row.
+private struct ProfileButton: View {
+    @ObservedObject var dashboard: Dashboard
+
+    var body: some View {
+        HStack(spacing: 6) {
             Menu {
                 ForEach(dashboard.profiles) { profile in
                     Button { dashboard.currentID = profile.id } label: {
@@ -291,82 +321,65 @@ struct DashboardView: View {
                 Button(L("Nuovo profilo", "New profile")) { dashboard.addProfile() }
                 if dashboard.profiles.count > 1 { Button(L("Elimina questo profilo", "Delete this profile")) { dashboard.deleteCurrent() } }
             } label: {
-                Label(dashboard.current.name, systemImage: "briefcase").font(.system(size: 11, weight: .semibold))
+                Text(dashboard.current.name).font(.system(size: 12, weight: .semibold))
             }
             .menuStyle(.borderlessButton).fixedSize()
             .tint(.white)
-            .padding(.horizontal, 8).padding(.vertical, 3).background(Color.white.opacity(0.12), in: Capsule())
-            if dashboard.editing {
-                Text(L("trascina per spostare o aggiungere", "drag to move or add")).font(.system(size: 11)).foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
+            .padding(.horizontal, 9).frame(height: 26)
+            .background(Color.black.opacity(0.28), in: Capsule())
+            .accessibilityLabel(L("Profilo \(dashboard.current.name)", "Profile \(dashboard.current.name)"))
             Button { dashboard.editing.toggle() } label: {
-                Label(dashboard.editing ? L("Fine", "Done") : L("Personalizza", "Customize"),
-                      systemImage: dashboard.editing ? "checkmark" : "pencil")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(dashboard.editing ? Color.white : Color.primary)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(dashboard.editing ? Color.blue : Color.white.opacity(0.08), in: Capsule())
-                    .contentShape(Capsule())
+                HStack(spacing: 5) {
+                    Image(systemName: dashboard.editing ? "checkmark" : "pencil").font(.system(size: 11, weight: .semibold))
+                    if dashboard.editing { Text(L("Fine", "Done")).font(.system(size: 12, weight: .semibold)) }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, dashboard.editing ? 11 : 0)
+                .frame(minWidth: 26).frame(height: 26)
+                .background(dashboard.editing ? Color.blue : Color.black.opacity(0.28), in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(PressStyle())
-            .help(dashboard.editing ? L("Fine", "Done") : L("Scegli le tile", "Choose the tiles"))
+            .help(dashboard.editing ? L("Fine", "Done") : L("Personalizza", "Customize"))
+            .accessibilityLabel(dashboard.editing ? L("Fine", "Done") : L("Personalizza", "Customize"))
         }
+        .fixedSize()
     }
 }
 
-/// The row at the top: a meeting about to start, a Health reminder waiting, the next meeting, or the day.
-private struct ContextBanner: View {
-    @ObservedObject var agenda: Agenda
-    @ObservedObject var health: Health
+/// In Customize: how strong the colours of the hour are, and glass or coloured tiles. Saved with the profile.
+private struct LookPicker: View {
+    @ObservedObject var dashboard: Dashboard
+    @ObservedObject var weather: Weather
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            banner(context.date)
+        let chosen = dashboard.current.glow ?? .hint
+        HStack(spacing: 12) {
+            Text(L("Sfondo", "Background")).font(.system(size: 12, weight: .semibold))
+            ForEach(Glow.allCases, id: \.self) { glow in
+                Button { dashboard.current.glow = glow } label: {
+                    HStack(spacing: 7) {
+                        SkyView(daylight: weather.daylight, glow: glow)
+                            .frame(width: 58, height: 30)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(glow == chosen ? Color.blue : Color.white.opacity(0.2), lineWidth: glow == chosen ? 2 : 1))
+                        Text(glow.title).font(.system(size: 11, weight: glow == chosen ? .semibold : .regular))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityAddTraits(glow == chosen ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            Text(L("Tile", "Tiles")).font(.system(size: 12, weight: .semibold))
+            Picker("", selection: Binding(get: { dashboard.current.solid ?? false }, set: { dashboard.current.solid = $0 })) {
+                Text(L("Vetro", "Glass")).tag(false)
+                Text(L("Colorate", "Coloured")).tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
-    }
-
-    @ViewBuilder private func banner(_ now: Date) -> some View {
-        if let next = agenda.meetings.first, let start = next.start, start.timeIntervalSince(now) < 15 * 60 {
-            let left = start.timeIntervalSince(now)
-            BannerSlot(key: next.id + (left <= 0 ? "now" : "")) {
-                BannerCard(icon: left <= 0 ? "video" : "bell.badge", color: Module.today.color, pulse: left > 0 && left < 300,
-                           title: left <= 0 ? L("Adesso: ", "Now: ") + next.title : "\(countdown(to: start).capitalizedFirst) · \(next.title)",
-                           detail: "\(timeText(start))–\(next.end.map(timeText) ?? "")" + (next.location.isEmpty ? "" : " · \(next.location)")) {
-                    if let link = next.link { Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) } }
-                }
-            }
-        } else if let nudge = health.signal {
-            BannerSlot(key: "nudge-" + nudge.rawValue) {
-                BannerCard(icon: nudge.icon, color: Module.health.color, pulse: true, title: nudge.title, detail: nudge.detail) {
-                    Chip(title: L("Fatto", "Done"), color: .blue) { health.complete(nudge) }
-                    Chip(title: L("Dopo", "Later")) { health.later(nudge) }
-                }
-            }
-        } else if let next = agenda.meetings.first, let start = next.start {
-            BannerSlot(key: "next-" + next.id) {
-                BannerCard(icon: "calendar", color: Module.today.color, title: "\(timeText(start)) · \(next.title)",
-                           detail: countdown(to: start).capitalizedFirst + (next.location.isEmpty ? "" : " · \(next.location)")) {
-                    EmptyView()
-                }
-            }
-        } else {
-            BannerSlot(key: "day") {
-                BannerCard(icon: "sun.max", color: Module.today.color, title: greeting(now),
-                           detail: now.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalizedFirst
-                               + " · " + L("nessun altro evento oggi", "nothing else today")) {
-                    EmptyView()
-                }
-            }
-        }
-    }
-
-    private func greeting(_ now: Date) -> String {
-        let hour = Calendar.current.component(.hour, from: now)
-        if hour < 12 { return L("Buongiorno", "Good morning") }
-        if hour < 18 { return L("Buon pomeriggio", "Good afternoon") }
-        return L("Buonasera", "Good evening")
+        .padding(10)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -575,97 +588,239 @@ private struct EventCard: View {
     }
 }
 
-/// One row of tiles up to five, two rows from six to eight.
+/// The next event and the tiles, placed by the mosaic; they slide to their new places when one changes size.
 private struct TileGrid: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
-    /// The camera shows below the tiles, and runs, only once its tile is clicked.
+    /// The camera shows in its tile, and runs, only once the tile is clicked.
     @State private var mirror = false
+    private static let gap: CGFloat = 8
+    private static let cell = (PanelController.width - 32 - gap * CGFloat(Mosaic.columns - 1)) / CGFloat(Mosaic.columns)
 
     var body: some View {
         let slots = dashboard.current.slots
         let adding = dashboard.editing && slots.count < Dashboard.maxTiles
         let count = slots.count + (adding ? 1 : 0)
-        let twoRows = count > 5
-        let columns = twoRows ? (count + 1) / 2 : max(count, 1)
-        let height: CGFloat = settings.hideWidgetHeaders ? 46 : 64
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+        let big = dashboard.editing ? nil : dashboard.current.big.flatMap { slots.firstIndex(of: $0) }
+        let map = Mosaic.places(count, big: big, size: dashboard.current.bigSize ?? .small)
+        ZStack(alignment: .topLeading) {
+            Color.clear.frame(height: height(Mosaic.rows(count)))
+            put(EventTile(model: model, dashboard: dashboard, settings: settings, agenda: model.agenda, health: model.health, size: map.event.size), map.event)
             ForEach(Array(slots.enumerated()), id: \.element) { index, kind in
-                TileCard(kind: kind, index: index, model: model, dashboard: dashboard, settings: settings, mirror: $mirror)
-                    .frame(height: height)
-                    .arrive(index)
+                let place = map.tiles[index]
+                put(TileCard(kind: kind, index: index, size: place.size, model: model, dashboard: dashboard, settings: settings, mirror: $mirror)
+                    .arrive(index), place)
             }
-            if adding { AddTile(dashboard: dashboard).frame(height: height) }
+            if adding, let place = map.tiles.last { put(AddTile(dashboard: dashboard), place) }
         }
-        if mirror, !dashboard.editing, slots.contains(.mirror) {
-            MirrorView().frame(maxWidth: .infinity).frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 14))
-        }
+    }
+
+    /// The height of some rows, the gaps between them included.
+    private func height(_ rows: Int) -> CGFloat { CGFloat(rows) * (row + Self.gap) - Self.gap }
+    private var row: CGFloat { settings.hideWidgetHeaders ? 52 : 72 }
+
+    private func put(_ view: some View, _ place: Mosaic.Place) -> some View {
+        view.frame(width: CGFloat(place.width) * (Self.cell + Self.gap) - Self.gap, height: height(place.height))
+            .offset(x: CGFloat(place.x) * (Self.cell + Self.gap), y: CGFloat(place.y) * (row + Self.gap))
     }
 }
 
-/// A slim tile: its icon and name, then on one line its value, a short note and a round button for its quick action where it has one.
-/// The whole tile opens its section.
+/// A tile: its name, its value and a round button for its quick action where it has one, over a large faint icon in its colour.
+/// The whole tile opens its section. Under the pointer it shows a button that makes it large and a grip to pull its edge, and
+/// with more room it tells more.
 /// In Customize it wobbles, can be dragged to another place, and takes the tiles let go on it.
 private struct TileCard: View {
     let kind: WidgetKind
     let index: Int
+    let size: TileSize
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
     @Binding var mirror: Bool
     @State private var hovering = false
     @State private var targeted = false
+    /// The size the tile had when its edge was taken.
+    @State private var pulled: TileSize?
+    /// The size the camera's tile goes back to.
+    @State private var before = TileSize.small
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selected: Bool { dashboard.editing && dashboard.selection == .tile(index) }
     private var opens: Module? { kind.module.flatMap { settings.isOn($0) ? $0 : nil } }
     private var open: (() -> Void)? {
-        if kind == .mirror { return { mirror.toggle() } }
+        if kind == .mirror { return toggleMirror }
         return openAction(kind, opens: opens, model: model)
     }
-    private var lit: Bool { hovering && !dashboard.editing && open != nil }
+    private var named: Bool { !settings.hideWidgetHeaders }
+    private var active: Bool { (hovering || pulled != nil) && !dashboard.editing }
+    /// A short tile has no room for the button: its edge and its menu are enough.
+    private var sizeable: Bool { named || size == .large }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if !settings.hideWidgetHeaders {
-                TileHeader(kind: kind, named: true, open: dashboard.editing ? nil : open)
-            }
-            HStack(spacing: 5) {
-                // Without the names, the icon keeps the tile reachable from the keyboard and VoiceOver.
-                if settings.hideWidgetHeaders { TileHeader(kind: kind, named: false, open: dashboard.editing ? nil : open) }
-                TileContent(kind: kind, model: model, dashboard: dashboard)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
-            }
+        layout
             .allowsHitTesting(!dashboard.editing)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 9)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Content sits on a plain fill: glass is only for the tab bar and the panel.
-        .background(lit ? Color.white.opacity(0.13) : cardColor, in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            if selected || targeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(targeted ? Color.white : Color.blue, style: StrokeStyle(lineWidth: 2, dash: targeted ? [6, 4] : []))
+            .padding(.horizontal, 11).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(alignment: .topTrailing) { logo }
+            .background(TileSurface(fill: dashboard.current.solid == true ? kind.fillColor : nil, lit: active && open != nil))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                if selected || targeted {
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(targeted ? Color.white : Color.blue, style: StrokeStyle(lineWidth: 2, dash: targeted ? [6, 4] : []))
+                }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .onTapGesture {
+                if dashboard.editing { dashboard.selection = .tile(index) } else { open?() }
+            }
+            .overlay(alignment: .topTrailing) {
+                if dashboard.editing {
+                    editBadges
+                } else if sizeable {
+                    SizeButton(large: size == .large, title: size == .large ? L("Riduci \(kind.title)", "Shrink \(kind.title)") : L("Ingrandisci \(kind.title)", "Enlarge \(kind.title)")) {
+                        resize(size == .large ? .small : .large)
+                    }
+                    .opacity(active ? 1 : 0)
+                }
+            }
+            .overlay(alignment: .trailing) { if !dashboard.editing { grip } }
+            .modifier(Wobble(active: dashboard.editing && !selected && !targeted && !reduceMotion, seed: index))
+            .scaleEffect(targeted ? 1.03 : 1)
+            .animation(.easeOut(duration: 0.18), value: active)
+            .animation(.spring(duration: 0.25), value: targeted)
+            .onHover { hovering = $0 }
+            .modifier(TileDrop(enabled: dashboard.editing, targeted: $targeted) { dashboard.drop($0, at: index) })
+            .modifier(TileDrag(enabled: dashboard.editing, payload: "tile:" + kind.rawValue, kind: kind))
+            .contextMenu {
+                if !dashboard.editing {
+                    ForEach(TileSize.allCases.filter { $0 != size }, id: \.self) { other in Button(Self.name(other)) { resize(other) } }
+                }
+            }
+            .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
+            .accessibilityAddTraits(dashboard.editing ? .isButton : [])
+            .accessibilityHint(dashboard.editing ? L("Trascinala per spostarla, o toccala per cambiarla", "Drag it to move it, or tap it to change it") : "")
+            .accessibilityAction(named: size == .large ? L("Riduci", "Shrink") : L("Ingrandisci", "Enlarge")) { resize(size == .large ? .small : .large) }
+    }
+
+    @ViewBuilder private var layout: some View {
+        let spreads = TileDetails.spreads(kind)
+        if size == .large {
+            VStack(alignment: .leading, spacing: 4) {
+                if named { header(true) }
+                if spreads {
+                    content.frame(maxHeight: .infinity)
+                } else {
+                    // The quick action stays clear of the button in the corner.
+                    line(buttons: kind != .nowPlaying).padding(.trailing, 30)
+                    TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+        } else if size == .medium, !spreads {
+            HStack(spacing: 10) {
+                column(buttons: false).frame(width: 104)
+                TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+                TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
+                    .frame(minWidth: 24, maxHeight: .infinity, alignment: .bottom)
+            }
+        } else {
+            column(buttons: true)
         }
-        .overlay(alignment: .topTrailing) { if dashboard.editing { editBadges } }
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture {
-            if dashboard.editing { dashboard.selection = .tile(index) } else { open?() }
+    }
+
+    private func column(buttons: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if named {
+                header(true)
+                Spacer(minLength: 0)
+            }
+            line(buttons: buttons).frame(maxHeight: named ? nil : .infinity)
         }
-        .modifier(Wobble(active: dashboard.editing && !selected && !targeted && !reduceMotion, seed: index))
-        .scaleEffect(targeted ? 1.03 : 1)
-        .offset(y: lit && !reduceMotion ? -2 : 0)
-        .animation(.spring(duration: 0.25), value: hovering)
-        .animation(.spring(duration: 0.25), value: targeted)
-        .onHover { hovering = $0 }
-        .modifier(TileDrop(enabled: dashboard.editing, targeted: $targeted) { dashboard.drop($0, at: index) })
-        .modifier(TileDrag(enabled: dashboard.editing, payload: "tile:" + kind.rawValue, kind: kind))
-        .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
-        .accessibilityAddTraits(dashboard.editing ? .isButton : [])
-        .accessibilityHint(dashboard.editing ? L("Trascinala per spostarla, o toccala per cambiarla", "Drag it to move it, or tap it to change it") : "")
+    }
+
+    private func line(buttons: Bool) -> some View {
+        HStack(spacing: 5) {
+            // Without the names, a small icon keeps the tile reachable from the keyboard and VoiceOver.
+            if !named { header(false) }
+            content
+            if buttons { TileButtons(kind: kind, model: model, media: model.media, focus: model.focus) }
+        }
+        .frame(minHeight: 24)
+    }
+
+    private var content: some View {
+        TileContent(kind: kind, size: size, mirror: mirror, model: model, dashboard: dashboard).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func header(_ named: Bool) -> some View {
+        TileHeader(kind: kind, named: named, open: dashboard.editing ? nil : open)
+    }
+
+    /// The large icon, cut by the corner; it steps back when the button comes over it.
+    private var logo: some View {
+        let solid = dashboard.current.solid == true
+        return Image(systemName: kind.icon).font(.system(size: 40, weight: .medium))
+            .foregroundStyle(solid ? .white : kind.iconColor)
+            .opacity((active && sizeable) || (kind == .mirror && mirror) ? 0.07 : solid ? 0.22 : 0.32)
+            .frame(width: 50, height: 50)
+            .offset(x: 7, y: -7)
+            .accessibilityHidden(true)
+    }
+
+    /// The right edge: pulled, the tile goes from small to medium to large, and back.
+    private var grip: some View {
+        Capsule().fill(Color.white).frame(width: 5, height: 24)
+            .opacity(active ? 1 : 0)
+            .frame(width: 11, height: 44)
+            .contentShape(Rectangle())
+            .modifier(EdgePointer())
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = pulled ?? size
+                        if pulled == nil {
+                            pulled = size
+                            model.pulling = true
+                        }
+                        let way = value.translation.width
+                        let steps = abs(way) < 26 ? 0 : abs(way) < 120 ? 1 : 2
+                        let target = TileSize.allCases[min(max(start.step + (way < 0 ? -steps : steps), 0), 2)]
+                        if target != size { resize(target) }
+                    }
+                    .onEnded { _ in
+                        pulled = nil
+                        // The pull can end outside the panel: time to come back before it closes.
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            model.pulling = false
+                        }
+                    }
+            )
+            .accessibilityHidden(true)
+    }
+
+    private func resize(_ to: TileSize) {
+        if kind == .mirror, to != .large { mirror = false }
+        dashboard.resize(kind, to)
+    }
+
+    private func toggleMirror() {
+        mirror.toggle()
+        if mirror {
+            before = dashboard.current.big == .mirror ? size : .small
+            dashboard.resize(.mirror, .large)
+        } else {
+            dashboard.resize(.mirror, before)
+        }
+    }
+
+    static func name(_ size: TileSize) -> String {
+        switch size {
+        case .small: return L("Piccola", "Small")
+        case .medium: return L("Media", "Medium")
+        case .large: return L("Grande", "Large")
+        }
     }
 
     /// In Customize: the grip to drag the tile, and the button that takes it away.
@@ -689,6 +844,21 @@ private struct TileCard: View {
     }
 }
 
+/// The pointer of an edge that can be pulled, where macOS lets a view choose it.
+private struct EdgePointer: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.0)
+        if #available(macOS 15, *) {
+            content.pointerStyle(.frameResize(position: .trailing))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// What opening a tile does: its section, or the app it shows.
 @MainActor private func openAction(_ kind: WidgetKind, opens: Module?, model: Model) -> (() -> Void)? {
     if let opens { return { model.module = opens } }
@@ -700,7 +870,7 @@ private struct TileCard: View {
     }
 }
 
-/// The icon and name of a tile; a button where the tile opens something, so the keyboard reaches it too.
+/// The name of a tile, or its icon where names are hidden; a button where the tile opens something, so the keyboard reaches it too.
 private struct TileHeader: View {
     let kind: WidgetKind
     let named: Bool
@@ -718,14 +888,14 @@ private struct TileHeader: View {
 
     private var label: some View {
         HStack(spacing: 5) {
-            Image(systemName: kind.icon).font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(kind == .water ? .cyan : kind.module?.color ?? .white).frame(width: 14)
             if named {
-                Text(kind.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                Text(kind.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
+            } else {
+                Image(systemName: kind.icon).font(.system(size: 10, weight: .semibold)).foregroundStyle(kind.iconColor).frame(width: 14)
             }
         }
-        .frame(height: 14)
+        .frame(height: 15)
     }
 }
 
@@ -778,17 +948,18 @@ private struct TileButtons: View {
 }
 
 /// A round button at the end of a tile: lighter under the pointer.
-private struct TileButton: View {
+struct TileButton: View {
     let symbol: String
     let help: String
+    var side: CGFloat = 24
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(Color.white.opacity(hovering ? 0.24 : 0.14), in: Circle())
+            Image(systemName: symbol).font(.system(size: side * 0.45, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: side, height: side)
+                .background(Color.white.opacity(hovering ? 0.34 : 0.22), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -882,12 +1053,12 @@ private struct AddTile: View {
             }
             .foregroundStyle(on ? Color.white : Color.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(targeted ? 0.1 : 0.03), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.white.opacity(targeted ? 0.1 : 0.03), in: RoundedRectangle(cornerRadius: 16))
             .overlay {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 16)
                     .strokeBorder(on ? Color.white : Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
             }
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(PressStyle())
         .dropDestination(for: String.self) { items, _ in
@@ -988,24 +1159,33 @@ private struct Suggestions: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let list = hints(context.date)
-            if !list.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(list) { hint in
-                        Button(action: hint.run) {
-                            HStack(spacing: 7) {
-                                Circle().fill(hint.color).frame(width: 7, height: 7)
-                                Text(hint.text).foregroundStyle(.primary)
-                                Text(hint.action + " ›").fontWeight(.semibold).foregroundStyle(Color.accentColor)
-                            }
-                            .font(.system(size: 12)).lineLimit(1)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color.white.opacity(0.08), in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(PressStyle())
+            // As many as fit beside the profile.
+            HStack(spacing: 0) {
+                if !list.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(Array((1...list.count).reversed()), id: \.self) { row(Array(list.prefix($0))) }
                     }
-                    Spacer(minLength: 0)
                 }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func row(_ list: [Hint]) -> some View {
+        HStack(spacing: 6) {
+            ForEach(list) { hint in
+                Button(action: hint.run) {
+                    HStack(spacing: 7) {
+                        Circle().fill(hint.color).frame(width: 7, height: 7)
+                        Text(hint.text).foregroundStyle(.primary)
+                        Text(hint.action + " ›").fontWeight(.semibold).foregroundStyle(Color(red: 0.62, green: 0.79, blue: 1))
+                    }
+                    .font(.system(size: 12)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 10).frame(height: 26)
+                    .background(Color.black.opacity(0.28), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressStyle())
             }
         }
     }
@@ -1039,9 +1219,11 @@ private struct Suggestions: View {
     }
 }
 
-/// The content of one tile, on one line.
+/// The content of one tile: its value on one line, or its controls, which spread out with more room.
 private struct TileContent: View {
     let kind: WidgetKind
+    let size: TileSize
+    let mirror: Bool
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
 
@@ -1058,12 +1240,17 @@ private struct TileContent: View {
         case .nowPlaying: MusicTile(media: model.media)
         case .shelf: ShelfTile(shelf: model.shelf)
         case .pomodoro: FocusTile(focus: model.focus)
-        case .note: NoteTile(model: model)
-        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard)
-        case .shortcuts: ShortcutsWidget(dashboard: dashboard)
-        case .quickActions: QuickActionsWidget(actions: model.quickActions)
-        case .quote: QuoteWidget()
-        case .mirror: Small(L("Clic per aprire", "Click to open"))
+        case .note: NoteTile(model: model, notes: model.notes, large: size == .large)
+        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard, large: size == .large)
+        case .shortcuts: ShortcutsWidget(dashboard: dashboard, large: size == .large)
+        case .quickActions: QuickActionsWidget(actions: model.quickActions, large: size == .large)
+        case .quote: QuoteWidget(size: size)
+        case .mirror:
+            if mirror, size == .large {
+                MirrorView().clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Small(L("Clic per aprire", "Click to open"))
+            }
         case .mail: MailTile(mail: model.mail)
         case .dayProgress, .empty: Color.clear
         }
@@ -1075,10 +1262,10 @@ private struct Glance: View {
     let value: String
     var note = ""
     var color = Color.white
-    var noteColor = Color.secondary
+    var noteColor = Color.white.opacity(0.8)
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(value).font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(color)
+            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().foregroundStyle(color)
                 .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
             if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(noteColor).lineLimit(1) }
         }
@@ -1089,7 +1276,7 @@ private struct Glance: View {
 private struct Small: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+    var body: some View { Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(2) }
 }
 
 private struct EventsTile: View {
@@ -1105,7 +1292,7 @@ private struct TodoTile: View {
         let overdue = open.filter(\.overdue).count
         let today = open.filter { item in item.overdue || item.start.map(Calendar.current.isDateInToday) ?? false }
         if overdue > 0 {
-            Glance(value: "\(today.count)", note: L(overdue == 1 ? "1 scaduto" : "\(overdue) scaduti", "\(overdue) overdue"), noteColor: .orange)
+            Glance(value: "\(today.count)", note: L(overdue == 1 ? "1 scaduto" : "\(overdue) scaduti", "\(overdue) overdue"), noteColor: RGB(0xffc07a).color)
         } else {
             Glance(value: "\(today.count)", note: L("oggi", "today"))
         }
@@ -1136,7 +1323,7 @@ private struct WeatherTile: View {
                 Glance(value: "\(Int(now.temperature.rounded()))°").fixedSize()
                 // The words where they fit, or else the symbol.
                 ViewThatFits(in: .horizontal) {
-                    Text(now.text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                    Text(now.text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).fixedSize()
                     Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 14))
                         .accessibilityLabel(now.text)
                 }
@@ -1206,7 +1393,7 @@ private struct MusicTile: View {
         if let track = media.track {
             VStack(alignment: .leading, spacing: 0) {
                 Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Text(track.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Text(track.artist).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
             }
             .help("\(track.title) · \(track.artist)")
         } else {
@@ -1227,35 +1414,39 @@ private struct FocusTile: View {
 
 private struct NoteTile: View {
     @ObservedObject var model: Model
+    @ObservedObject var notes: Notes
+    let large: Bool
     var body: some View {
-        TextField(L("Scrivi e Invio", "Type, Return"), text: $model.draft)
-            .textFieldStyle(.plain).font(.system(size: 11))
-            .padding(.horizontal, 7).frame(height: 24)
-            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
-            .onSubmit { model.saveNote() }
+        VStack(alignment: .leading, spacing: 7) {
+            TextField(L("Scrivi e Invio", "Type, Return"), text: $model.draft)
+                .textFieldStyle(.plain).font(.system(size: 11))
+                .padding(.horizontal, 7).frame(height: 24)
+                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                .onSubmit { model.saveNote() }
+                // Clear of the button in the corner.
+                .padding(.top, large ? 6 : 0)
+            if large {
+                ForEach(notes.all.sorted { $0.updated > $1.updated }.prefix(3)) { note in
+                    Text(note.title).font(.system(size: 12)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+        }
     }
 }
 
 private struct LauncherWidget: View {
     @ObservedObject var dashboard: Dashboard
+    let large: Bool
     var body: some View {
-        let items = dashboard.current.launcher
-        // More apps than fit scroll sideways; the button to add one stays in sight.
-        HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(items, id: \.self) { path in
-                        Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.plain)
-                        .help(FileManager.default.displayName(atPath: path))
-                        .accessibilityLabel(FileManager.default.displayName(atPath: path))
-                        .contextMenu {
-                            Button(L("Togli dal lanciatore", "Remove from launcher")) { dashboard.removeFromLauncher(path) }
-                        }
-                    }
+        // More apps than fit scroll; the button to add one stays in sight.
+        HStack(alignment: .bottom, spacing: 4) {
+            if large {
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: 8)], alignment: .leading, spacing: 8) { apps(36) }
                 }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 4) { apps(24) } }
             }
             Button { dashboard.addToLauncher() } label: {
                 Image(systemName: "plus").frame(width: 24, height: 24).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
@@ -1265,26 +1456,35 @@ private struct LauncherWidget: View {
             .accessibilityLabel(L("Aggiungi al lanciatore", "Add to launcher"))
         }
     }
+
+    private func apps(_ side: CGFloat) -> some View {
+        ForEach(dashboard.current.launcher, id: \.self) { path in
+            Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: side, height: side)
+            }
+            .buttonStyle(.plain)
+            .help(FileManager.default.displayName(atPath: path))
+            .accessibilityLabel(FileManager.default.displayName(atPath: path))
+            .contextMenu {
+                Button(L("Togli dal lanciatore", "Remove from launcher")) { dashboard.removeFromLauncher(path) }
+            }
+        }
+    }
 }
 
 private struct ShortcutsWidget: View {
     @ObservedObject var dashboard: Dashboard
+    let large: Bool
     @State private var available: [String] = []
     var body: some View {
         let chosen = dashboard.current.shortcuts
-        HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(chosen, id: \.self) { name in
-                        Button { Task.detached { _ = runTool("/usr/bin/shortcuts", ["run", name], timeout: 120) } } label: {
-                            Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                                .padding(.horizontal, 8).frame(height: 24)
-                                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { Button(L("Togli", "Remove")) { dashboard.current.shortcuts.removeAll { $0 == name } } }
-                    }
+        HStack(alignment: .bottom, spacing: 4) {
+            if large {
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 6)], alignment: .leading, spacing: 6) { names }
                 }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 4) { names } }
             }
             Menu {
                 if available.isEmpty { Text(L("Nessun comando rapido", "No shortcuts")) }
@@ -1301,9 +1501,22 @@ private struct ShortcutsWidget: View {
             }.value
         }
     }
+
+    private var names: some View {
+        ForEach(dashboard.current.shortcuts, id: \.self) { name in
+            Button { Task.detached { _ = runTool("/usr/bin/shortcuts", ["run", name], timeout: 120) } } label: {
+                Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .contextMenu { Button(L("Togli", "Remove")) { dashboard.current.shortcuts.removeAll { $0 == name } } }
+        }
+    }
 }
 
 private struct QuoteWidget: View {
+    let size: TileSize
     private static let quotes = [
         (L("Non è che abbiamo poco tempo, è che ne perdiamo molto.", "It is not that we have a short time to live, but that we waste a lot of it."), "Seneca"),
         (L("La felicità della tua vita dipende dalla qualità dei tuoi pensieri.", "The happiness of your life depends upon the quality of your thoughts."), "Marco Aurelio"),
@@ -1316,8 +1529,11 @@ private struct QuoteWidget: View {
     var body: some View {
         let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
         let quote = Self.quotes[day % Self.quotes.count]
-        Text("“\(quote.0)”").font(.system(size: 11, weight: .medium)).italic().lineLimit(2)
-            .help("“\(quote.0)” — \(quote.1)")
+        VStack(alignment: .leading, spacing: 6) {
+            Text("“\(quote.0)”").font(.system(size: size == .large ? 15 : 11, weight: .medium)).italic().lineLimit(size == .large ? 4 : 2)
+            if size == .large { Text(quote.1).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8)) }
+        }
+        .help("“\(quote.0)” — \(quote.1)")
     }
 }
 

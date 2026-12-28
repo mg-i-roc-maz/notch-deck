@@ -167,31 +167,37 @@ final class QuickActions: ObservableObject {
 
 struct QuickActionsWidget: View {
     @ObservedObject var actions: QuickActions
+    /// One under the other, with their names.
+    var large = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7)) : AnyLayout(HStackLayout(spacing: 6))
+        layout {
             toggle("cup.and.saucer.fill", L("Mantieni sveglio", "Keep awake"), actions.awake) { actions.setAwake(!actions.awake) }
             toggle("power", L("Apri all'accesso", "Open at login"), actions.openAtLogin) { actions.toggleOpenAtLogin() }
-            Menu {
-                Section(L("Stop dopo", "Sleep after")) {
-                    ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
-                        Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .sleep) }
+            HStack(spacing: 8) {
+                Menu {
+                    Section(L("Stop dopo", "Sleep after")) {
+                        ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
+                            Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .sleep) }
+                        }
                     }
-                }
-                Section(L("Spegni dopo", "Shut down after")) {
-                    ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
-                        Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .shutDown) }
+                    Section(L("Spegni dopo", "Shut down after")) {
+                        ForEach([15, 30, 60, 90, 120], id: \.self) { minutes in
+                            Button(L("\(minutes) min", "\(minutes) min")) { actions.startTimer(minutes: minutes, .shutDown) }
+                        }
                     }
+                    if actions.timerEnd != nil { Button(L("Annulla il timer", "Cancel the timer")) { actions.cancelTimer() } }
+                } label: {
+                    Image(systemName: "moon.zzz.fill").font(.system(size: 11))
+                        .frame(width: 24, height: 24)
+                        .background(actions.timerEnd != nil ? Color.indigo : Color.white.opacity(0.1), in: Circle())
                 }
-                if actions.timerEnd != nil { Button(L("Annulla il timer", "Cancel the timer")) { actions.cancelTimer() } }
-            } label: {
-                Image(systemName: "moon.zzz.fill").font(.system(size: 11))
-                    .frame(width: 24, height: 24)
-                    .background(actions.timerEnd != nil ? Color.indigo : Color.white.opacity(0.1), in: Circle())
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help(timerHelp)
+                .accessibilityLabel(L("Timer di stop", "Sleep timer"))
+                if large { Text(timerHelp).font(.system(size: 12)).lineLimit(1) }
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help(timerHelp)
-            .accessibilityLabel(L("Timer di stop", "Sleep timer"))
         }
     }
 
@@ -203,9 +209,13 @@ struct QuickActionsWidget: View {
 
     private func toggle(_ symbol: String, _ title: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11))
-                .frame(width: 24, height: 24)
-                .background(on ? Color.blue : Color.white.opacity(0.1), in: Circle())
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 11))
+                    .frame(width: 24, height: 24)
+                    .background(on ? Color.blue : Color.white.opacity(0.1), in: Circle())
+                if large { Text(title).font(.system(size: 12)).lineLimit(1) }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(title)

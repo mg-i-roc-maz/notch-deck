@@ -14,9 +14,11 @@ final class Model: ObservableObject {
     @Published var dropTargeted = false
     /// Drives the spring out of the notch: false while collapsed, true once open.
     @Published var shown = false
+    /// While the edge of a tile is pulled, which can take the pointer out of the panel.
+    var pulling = false
     var draftInProgress: Bool { !draft.isEmpty }
     /// Keeps the panel open while a note, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
-    var keepOpen: Bool { draftInProgress || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || (capture.open && !capture.text.isEmpty) }
+    var keepOpen: Bool { draftInProgress || pulling || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || (capture.open && !capture.text.isEmpty) }
 
     let settings = Settings()
     let capture = Capture()
@@ -100,7 +102,8 @@ final class Model: ObservableObject {
             let slots = dashboard.current.slots
             agenda.refresh(reminders: needsReminders)
             system.refresh()
-            if slots.contains(.weather) { weather.refresh() }
+            // Sunrise and sunset colour the dashboard even without the tile, but only the tile asks where the Mac is.
+            weather.refresh(asking: slots.contains(.weather))
             if slots.contains(.nowPlaying) { media.refresh() }
             if slots.contains(.mail) { mail.refresh() }
             if slots.contains(.limits) { limits.refresh() }
