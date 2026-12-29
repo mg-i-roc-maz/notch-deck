@@ -253,7 +253,8 @@ final class NudgeDot {
         if window.frame != frame { window.setFrame(frame, display: false) }
         if shown != nudge || !window.isVisible {
             shown = nudge
-            window.contentView = NSHostingView(rootView: DotView(color: nudge.color))
+            window.contentView = PulseView(color: nudge.nsColor, side: 8, corner: 4, seconds: 1.2,
+                                           beats: [("transform.scale", 0.85, 1.15), ("shadowOpacity", 0.4, 0.9), ("shadowRadius", 2, 5)])
         }
         if !window.isVisible { window.orderFrontRegardless() }
     }
@@ -271,23 +272,5 @@ final class NudgeDot {
         window.isReleasedWhenClosed = false
         self.window = window
         return window
-    }
-}
-
-private struct DotView: View {
-    let color: Color
-    @State private var pulse = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Circle().fill(color)
-            .frame(width: 8, height: 8)
-            .shadow(color: color.opacity(pulse ? 0.9 : 0.4), radius: pulse ? 5 : 2)
-            .scaleEffect(pulse ? 1.15 : 0.85)
-            .frame(width: 20, height: 20)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { pulse = true }
-            }
     }
 }

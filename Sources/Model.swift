@@ -1,6 +1,18 @@
 import AppKit
 import Combine
 
+/// When each source was last read: the panel looks every two seconds, but not every source is worth it.
+struct Rhythm {
+    private var last: [String: Date] = [:]
+
+    mutating func due(_ source: String, every seconds: TimeInterval, at now: Date = Date()) -> Bool {
+        // Half a second of slack, so a timer that fires a little early does not lose a whole turn.
+        if let date = last[source], now.timeIntervalSince(date) < seconds - 0.5, now >= date { return false }
+        last[source] = now
+        return true
+    }
+}
+
 @MainActor
 final class Model: ObservableObject {
     @Published var module = Module(rawValue: UserDefaults.standard.string(forKey: "module") ?? "") ?? (UserDefaults.standard.string(forKey: "tab") == "dev" ? .dev : .today) {
@@ -55,6 +67,7 @@ final class Model: ObservableObject {
     lazy var screenTime = ScreenTime(settings: settings)
 
     private var timer: Timer?
+    private var rhythm = Rhythm()
     private var watch: AnyCancellable?
     private var profileWatch: AnyCancellable?
     private var hourly: Timer?
@@ -103,6 +116,7 @@ final class Model: ObservableObject {
         // The sheet of a meeting long over does not wait for the next opening.
         if let item = preparation.item, (item.end ?? .distantPast) < Date().addingTimeInterval(-1800) { preparation.close() }
         updater.dismissMessage()
+        rhythm = Rhythm()
         refresh()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -133,9 +147,7 @@ final class Model: ObservableObject {
             if slots.contains(.limits) { limits.refresh() }
             if slots.contains(.quickActions) { quickActions.refresh() }
             if slots.contains(.dev) {
-                terminals.refresh()
-                hosts.refresh()
-                vpn.refresh()
+                refreshDev()
             }
         case .calendar, .day:
             agenda.refresh()
@@ -146,15 +158,20 @@ final class Model: ObservableObject {
             system.refresh()
             memory.refresh()
         case .dev:
-            terminals.refresh()
-            hosts.refresh()
-            vpn.refresh()
+            refreshDev()
             limits.refresh()
         case .notes:
             notes.syncIfDue()
         case .shelf, .clipboard, .language, .health, .screenTime, .settings:
             break
         }
+    }
+
+    /// Terminals and VPNs start several processes each time; a VPN on its way is followed closely.
+    private func refreshDev() {
+        hosts.refresh()
+        if rhythm.due("terminals", every: 4) { terminals.refresh() }
+        if rhythm.due("vpn", every: vpn.connections.contains { $0.state == .changing } ? 2 : 4) { vpn.refresh() }
     }
 
     /// Asks for Reminders only when a module that shows them is on.

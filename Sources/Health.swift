@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import EventKit
 import SwiftUI
 import UserNotifications
@@ -73,7 +74,9 @@ final class Health: ObservableObject {
     private let settings: Settings
     private let agenda: Agenda
     private let file = supportFolder.appendingPathComponent("NotchDeck/health.json")
-    private var timers: [Timer] = []
+    private var ticking: Timer?
+    private var focusing: Timer?
+    private var watch: AnyCancellable?
     private var wasIdle = false
     /// When each reminder last came due or was answered: the next one is its interval later.
     private var marks: [Nudge: Date] = [:]
@@ -104,17 +107,33 @@ final class Health: ObservableObject {
             case .open: self?.onOpen?()
             }
         }
-        add(every: 15) { $0.tick() }
-        // Often enough that the dot and the menu bar icon go quiet soon after Do Not Disturb turns on.
-        add(every: 3) { $0.checkFocus() }
+        setTimers()
+        // After the change, which is announced before it happens.
+        watch = settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.setTimers() }
     }
 
-    private func add(every seconds: TimeInterval, _ work: @escaping (Health) -> Void) {
+    /// Nothing runs with Health off, and Do Not Disturb matters only if a reminder can come.
+    private func setTimers() {
+        let on = settings.isOn(.health)
+        let reminds = on && Nudge.allCases.contains { settings.minutes(for: $0) > 0 }
+        if on != (ticking != nil) {
+            ticking?.invalidate()
+            ticking = on ? timer(every: 15) { $0.tick() } : nil
+        }
+        guard reminds != (focusing != nil) else { return }
+        focusing?.invalidate()
+        // Often enough that the dot and the menu bar icon go quiet soon after Do Not Disturb turns on.
+        focusing = reminds ? timer(every: 3) { $0.checkFocus() } : nil
+        if reminds { checkFocus() } else { focus = .off }
+    }
+
+    private func timer(every seconds: TimeInterval, _ work: @escaping (Health) -> Void) -> Timer {
         let timer = Timer(timeInterval: seconds, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if let self { work(self) } }
         }
+        timer.tolerance = seconds / 10
         RunLoop.main.add(timer, forMode: .common)
-        timers.append(timer)
+        return timer
     }
 
     var today: HealthDay { history[dayKey()] ?? HealthDay() }

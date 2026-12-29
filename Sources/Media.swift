@@ -3,7 +3,7 @@ import CoreAudio
 import IOKit.pwr_mgt
 import SwiftUI
 
-struct Track {
+struct Track: Equatable {
     let title: String
     let artist: String
     let playing: Bool
@@ -47,14 +47,15 @@ final class Media: ObservableObject {
                 return nil
             }.value
             guard let (name, bundle, fields) = found else {
-                track = nil
+                if track != nil { track = nil }
                 player = nil
                 covered = ""
                 return
             }
             player = (name, bundle)
-            track = Track(title: fields[1], artist: fields[2], playing: fields[0] == "playing",
-                          artwork: fields.count > 3 ? URL(string: fields[3]) : nil)
+            let heard = Track(title: fields[1], artist: fields[2], playing: fields[0] == "playing",
+                              artwork: fields.count > 3 ? URL(string: fields[3]) : nil)
+            if track != heard { track = heard }
             await readCover()
         }
     }

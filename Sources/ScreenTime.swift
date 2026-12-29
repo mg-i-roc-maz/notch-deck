@@ -63,15 +63,24 @@ final class ScreenTime: ObservableObject {
             account()
             current = self.front()
             currentSince = Date()
+            run(!disabled.contains(Module.screenTime.rawValue))
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { self?.activated(app?.bundleIdentifier) }
         }
+        run(settings.isOn(.screenTime))
+    }
+
+    private func run(_ on: Bool) {
+        timer?.invalidate()
+        timer = nil
+        guard on else { return }
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.account() }
         }
+        timer.tolerance = 3
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

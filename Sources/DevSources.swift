@@ -2,7 +2,7 @@ import AppKit
 
 // MARK: - Terminals
 
-struct Session: Identifiable {
+struct Session: Identifiable, Equatable {
     let id: String        // tty
     let command: String
     let busy: Bool
@@ -22,7 +22,8 @@ final class Terminals: ObservableObject {
         guard !loading else { return }
         loading = true
         Task { @MainActor in
-            sessions = await Task.detached { Terminals.read() }.value
+            let found = await Task.detached { Terminals.read() }.value
+            if found != sessions { sessions = found }
             loading = false
         }
     }
@@ -176,7 +177,7 @@ final class Terminals: ObservableObject {
 
 // MARK: - Hosts (profiles made in HostsSwap, switched from here)
 
-struct HostProfile: Identifiable {
+struct HostProfile: Identifiable, Equatable {
     let id: String
     let name: String
     let content: String
@@ -221,14 +222,15 @@ final class Hosts: ObservableObject {
     func refresh() {
         guard let data = try? Data(contentsOf: store),
               let saved = try? JSONDecoder().decode([Saved].self, from: data) else {
-            profiles = []
+            if !profiles.isEmpty { profiles = [] }
             return
         }
         let applied = HostsComposer.appliedNames(in: String(decoding: hostsData(), as: UTF8.self))
-        profiles = saved.map {
+        let found = saved.map {
             HostProfile(id: $0.id, name: $0.name, content: $0.content,
                         active: applied.contains(HostsComposer.headerName($0.name)))
         }
+        if found != profiles { profiles = found }
     }
 
     func toggle(_ profile: HostProfile) {
