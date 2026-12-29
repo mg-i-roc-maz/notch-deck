@@ -170,7 +170,8 @@ final class Dashboard: ObservableObject {
         // The shortcuts are now in the launcher, which takes the place and the size of their tile where there was none.
         if let index = copy.slots.firstIndex(of: .shortcuts), !copy.slots.contains(.launcher) {
             copy.slots[index] = .launcher
-            copy.sizes?[WidgetKind.launcher.rawValue] = copy.sizes?[WidgetKind.shortcuts.rawValue]
+            let size = profile.sizes?[WidgetKind.shortcuts.rawValue]
+            copy.sizes?[WidgetKind.launcher.rawValue] = size
         }
         copy.slots.removeAll(where: WidgetKind.retired.contains)
         for kind in WidgetKind.retired { copy.sizes?[kind.rawValue] = nil }
