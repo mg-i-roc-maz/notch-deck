@@ -633,7 +633,8 @@ private struct TileGrid: View {
         ScrollView(.vertical) { mosaic(slots, map, adding: adding) }
             .scrollDisabled(!scrolls)
             .scrollClipDisabled(!scrolls)
-            .scrollIndicators(scrolls ? .automatic : .never)
+            // A bar that takes room, as with a mouse, would widen the panel.
+            .scrollIndicators(.never)
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: scrolls ? height(most) + 26 : height(map.rows))
     }

@@ -6,6 +6,8 @@ struct TileDetails: View {
     let kind: WidgetKind
     let size: TileSize
     @ObservedObject var model: Model
+    /// Leaves out the next meeting, when it is already beside the list.
+    var later = false
 
     /// The kinds whose content is already a row of controls or a text: with more room they spread out instead of adding a second part.
     static func spreads(_ kind: WidgetKind) -> Bool {
@@ -14,7 +16,7 @@ struct TileDetails: View {
 
     var body: some View {
         switch kind {
-        case .events: EventsDetails(agenda: model.agenda, size: size)
+        case .events: EventsDetails(agenda: model.agenda, size: size, later: later)
         case .reminders: TodoDetails(agenda: model.agenda, size: size)
         case .weather: WeatherDetails(weather: model.weather, size: size)
         case .water: WaterDetails(health: model.health, settings: model.settings, size: size)
@@ -91,9 +93,10 @@ private struct Meter: View {
 private struct EventsDetails: View {
     @ObservedObject var agenda: Agenda
     let size: TileSize
+    let later: Bool
     private var large: Bool { size.tall }
     var body: some View {
-        let list = agenda.meetings.prefix(size.lines)
+        let list = agenda.meetings.dropFirst(later ? 1 : 0).prefix(size.lines)
         Lines(empty: list.isEmpty ? L("Nessun altro evento oggi", "Nothing else today") : nil, large: large) {
             ForEach(Array(list)) { item in
                 Line(text: item.title, note: item.start.map(timeText) ?? "", color: item.color, large: large)

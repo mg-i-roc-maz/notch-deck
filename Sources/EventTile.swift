@@ -43,7 +43,7 @@ struct EventTile: View {
         return HStack(spacing: 24) {
             text(face, open: open, short: short)
             if size == .extra {
-                TileDetails(kind: .events, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
+                TileDetails(kind: .events, size: size, model: model, later: face.opens == .calendar).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
             }
         }
         .padding(.horizontal, 11).padding(.vertical, 10)
