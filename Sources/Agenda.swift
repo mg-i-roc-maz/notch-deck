@@ -53,7 +53,9 @@ final class Agenda: ObservableObject {
     private(set) var store = EKEventStore()
     private var askedEvents = false
     private var askedReminders = false
-    private var lastRead = Date.distantPast
+    /// One for each source: reading the events alone must not make the reminders look fresh.
+    private var lastRead: [EKEntityType: Date] = [:]
+    private var reminderReads = 0
 
     init() {
         NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
@@ -75,14 +77,21 @@ final class Agenda: ObservableObject {
     }
 
     func refresh(ask: Bool = true, reminders: Bool = true) {
-        guard Date().timeIntervalSince(lastRead) > 30 else { return }
-        reload(ask: ask, reminders: reminders)
+        let (events, reminders) = (stale(.event), reminders && stale(.reminder))
+        if events || reminders { reload(ask: ask, events: events, reminders: reminders) }
     }
 
-    func reload(ask: Bool = true, reminders: Bool = true) {
-        lastRead = Date()
-        if access(.event, ask: ask) { events = events(from: Calendar.current.startOfDay(for: Date()), days: 42) }
-        if reminders, access(.reminder, ask: ask) { Task { await readReminders() } }
+    func stale(_ type: EKEntityType) -> Bool { Date().timeIntervalSince(lastRead[type] ?? .distantPast) > 30 }
+
+    func reload(ask: Bool = true, events: Bool = true, reminders: Bool = true) {
+        if events {
+            lastRead[.event] = Date()
+            if access(.event, ask: ask) { self.events = self.events(from: Calendar.current.startOfDay(for: Date()), days: 42) }
+        }
+        if reminders {
+            lastRead[.reminder] = Date()
+            if access(.reminder, ask: ask) { Task { await readReminders() } }
+        }
     }
 
     /// Saves the choice and rereads events at once, past the `refresh` throttle.
@@ -126,7 +135,7 @@ final class Agenda: ObservableObject {
                 Task { @MainActor in
                     // A store created before access was granted keeps returning nothing.
                     self?.store = EKEventStore()
-                    self?.reload(ask: true, reminders: !isEvent)
+                    self?.reload(ask: true, events: isEvent, reminders: !isEvent)
                 }
             }
             if isEvent { store.requestFullAccessToEvents(completion: done) }
@@ -139,10 +148,14 @@ final class Agenda: ObservableObject {
     }
 
     private func readReminders() async {
+        reminderReads += 1
+        let read = reminderReads
         let open = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
         let closed = store.predicateForCompletedReminders(withCompletionDateStarting: Date().addingTimeInterval(-14 * 86400),
                                                           ending: nil, calendars: nil)
         let all = await fetch(open) + fetch(closed)
+        // A later read is on its way, or already here: this one is older.
+        guard read == reminderReads else { return }
         reminders = all.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
     }
 

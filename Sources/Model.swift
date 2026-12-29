@@ -17,14 +17,14 @@ final class Model: ObservableObject {
     /// Drives the spring out of the notch: false while collapsed, true once open.
     @Published var shown = false
     /// While the edge of a tile is pulled, which can take the pointer out of the panel.
-    var pulling = false
-    var draftInProgress: Bool { !draft.isEmpty || writingTodo }
+    let pull = PullHold()
     /// Only while its field can be on screen: a small tile, or another section, has none.
     private var writingTodo: Bool {
         !(todoDraft ?? "").isEmpty && current == .today && dashboard.current.slots.contains(.reminders) && dashboard.size(.reminders) != .small
     }
-    /// Keeps the panel open while a note or a task, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
-    var keepOpen: Bool { draftInProgress || pulling || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || (capture.open && !capture.text.isEmpty) }
+    /// The quick note is not here: the panel stays open while its field is focused, and what was written is there on return.
+    /// Keeps the panel open while a task, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
+    var keepOpen: Bool { writingTodo || pull.on || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || (capture.open && !capture.text.isEmpty) }
 
     let settings = Settings()
     let capture = Capture()
@@ -55,6 +55,7 @@ final class Model: ObservableObject {
     private var timer: Timer?
     private var watch: AnyCancellable?
     private var profileWatch: AnyCancellable?
+    private var hourly: Timer?
 
     init() {
         _ = health // starts the break and eye timers at launch
@@ -67,6 +68,17 @@ final class Model: ObservableObject {
             guard let self, let profile = profiles.first(where: { $0.id == id }) ?? profiles.first else { return }
             agenda.setAccount(profile.calendarAccount)
             mail.setAccount(profile.mailAccount)
+        }
+        // Also with the panel closed: the menu bar shows the next meeting of the profile's account.
+        dashboard.autoSwitch()
+        let next = Calendar.current.nextDate(after: Date(), matching: DateComponents(minute: 0), matchingPolicy: .nextTime)
+        let hourly = Timer(fire: next ?? Date(), interval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dashboard.autoSwitch() }
+        }
+        RunLoop.main.add(hourly, forMode: .common)
+        self.hourly = hourly
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dashboard.autoSwitch() }
         }
     }
 
@@ -103,9 +115,10 @@ final class Model: ObservableObject {
     }
 
     func refresh() {
+        // Before anything is read: every section follows the accounts of the profile.
+        dashboard.autoSwitch()
         switch current {
         case .today:
-            dashboard.autoSwitch()
             let slots = dashboard.current.slots
             agenda.refresh(reminders: needsReminders)
             system.refresh()

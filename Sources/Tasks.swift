@@ -1,3 +1,4 @@
+import CoreLocation
 import EventKit
 import SwiftUI
 
@@ -9,6 +10,100 @@ struct TrashEntry: Codable, Identifiable {
     let due: DateComponents?
     let calendarID: String?
     let deletedAt: Date
+    /// The reminder this entry stands for: the one to be removed, then the one made again from it. While Reminders has it, the entry is not needed.
+    /// Optional, like the next ones, so the entries saved before them still decode.
+    var itemID: String?
+    var start: DateComponents?
+    var completed: Date?
+    var priority: Int?
+    var url: URL?
+    var location: String?
+    var alarms: [Alarm]?
+    var rules: [Rule]?
+
+    struct Alarm: Codable, Equatable {
+        var date: Date?
+        var offset: Double
+        var proximity: Int
+        var place: String?
+        var latitude: Double?
+        var longitude: Double?
+        var radius: Double?
+    }
+
+    struct Rule: Codable, Equatable {
+        /// The week number is 0 for every week.
+        struct Day: Codable, Equatable { let day: Int, week: Int }
+        var frequency: Int
+        var interval: Int
+        var days: [Day]?
+        var monthDays: [Int]?
+        var months: [Int]?
+        var weeks: [Int]?
+        var yearDays: [Int]?
+        var positions: [Int]?
+        var end: Date?
+        var count: Int?
+    }
+}
+
+/// Between a reminder and its entry in the trash: everything EventKit gives. Tags, subtasks, images and flags are not there.
+extension TrashEntry {
+    init(_ reminder: EKReminder, deletedAt: Date = Date()) {
+        self.init(title: reminder.title ?? "", notes: reminder.notes ?? "", due: reminder.dueDateComponents,
+                  calendarID: reminder.calendar?.calendarIdentifier, deletedAt: deletedAt)
+        itemID = reminder.calendarItemIdentifier
+        start = reminder.startDateComponents
+        completed = reminder.isCompleted ? reminder.completionDate ?? deletedAt : nil
+        priority = reminder.priority
+        url = reminder.url
+        location = reminder.location
+        alarms = reminder.alarms?.map { alarm in
+            let place = alarm.structuredLocation
+            return Alarm(date: alarm.absoluteDate, offset: alarm.relativeOffset, proximity: alarm.proximity.rawValue, place: place?.title,
+                         latitude: place?.geoLocation?.coordinate.latitude, longitude: place?.geoLocation?.coordinate.longitude, radius: place?.radius)
+        }
+        rules = reminder.recurrenceRules?.map { rule in
+            Rule(frequency: rule.frequency.rawValue, interval: rule.interval,
+                 days: rule.daysOfTheWeek?.map { .init(day: $0.dayOfTheWeek.rawValue, week: $0.weekNumber) },
+                 monthDays: rule.daysOfTheMonth?.map(\.intValue), months: rule.monthsOfTheYear?.map(\.intValue),
+                 weeks: rule.weeksOfTheYear?.map(\.intValue), yearDays: rule.daysOfTheYear?.map(\.intValue),
+                 positions: rule.setPositions?.map(\.intValue), end: rule.recurrenceEnd?.endDate,
+                 count: rule.recurrenceEnd.flatMap { $0.occurrenceCount > 0 ? $0.occurrenceCount : nil })
+        }
+    }
+
+    func fill(_ reminder: EKReminder) {
+        reminder.title = title
+        reminder.notes = notes.isEmpty ? nil : notes
+        reminder.startDateComponents = start
+        reminder.dueDateComponents = due
+        reminder.priority = priority ?? 0
+        reminder.url = url
+        reminder.location = location
+        reminder.alarms = alarms?.map { saved in
+            let alarm = saved.date.map { EKAlarm(absoluteDate: $0) } ?? EKAlarm(relativeOffset: saved.offset)
+            if let name = saved.place {
+                let place = EKStructuredLocation(title: name)
+                if let latitude = saved.latitude, let longitude = saved.longitude { place.geoLocation = CLLocation(latitude: latitude, longitude: longitude) }
+                place.radius = saved.radius ?? 0
+                alarm.structuredLocation = place
+                alarm.proximity = EKAlarmProximity(rawValue: saved.proximity) ?? .none
+            }
+            return alarm
+        }
+        // An empty list is not the same as none to EventKit.
+        func numbers(_ list: [Int]?) -> [NSNumber]? { list.flatMap { $0.isEmpty ? nil : $0.map(NSNumber.init) } }
+        reminder.recurrenceRules = rules?.compactMap { saved in
+            guard let frequency = EKRecurrenceFrequency(rawValue: saved.frequency), saved.interval > 0 else { return nil }
+            let days = saved.days?.compactMap { day in EKWeekday(rawValue: day.day).map { EKRecurrenceDayOfWeek(dayOfTheWeek: $0, weekNumber: day.week) } }
+            return EKRecurrenceRule(recurrenceWith: frequency, interval: saved.interval, daysOfTheWeek: days?.isEmpty == true ? nil : days,
+                                    daysOfTheMonth: numbers(saved.monthDays), monthsOfTheYear: numbers(saved.months),
+                                    weeksOfTheYear: numbers(saved.weeks), daysOfTheYear: numbers(saved.yearDays), setPositions: numbers(saved.positions),
+                                    end: saved.end.map { EKRecurrenceEnd(end: $0) } ?? saved.count.map { EKRecurrenceEnd(occurrenceCount: $0) })
+        }
+        if let completed { reminder.completionDate = completed }
+    }
 }
 
 /// Changes to Reminders, plus the local trash.
@@ -33,7 +128,16 @@ final class Tasks: ObservableObject {
         case .missing, .lost: break
         }
         fileProblem = file.problem
+        reconcile { store.calendarItem(withIdentifier: $0) != nil }
         expire()
+    }
+
+    /// Drops the entries whose reminder is still in Reminders: the app quit before removing it, or right after making it again.
+    func reconcile(exists: (String) -> Bool) {
+        let kept = trash.filter { !($0.itemID.map(exists) ?? false) }
+        guard kept.count != trash.count else { return }
+        trash = kept
+        persist()
     }
 
     private var store: EKEventStore { agenda.store }
@@ -66,37 +170,61 @@ final class Tasks: ObservableObject {
         save(reminder)
     }
 
-    func update(_ item: Item, title: String, due: Date?, allDay: Bool, notes: String) {
-        guard let reminder = reminder(item) else { return }
+    @discardableResult
+    func update(_ item: Item, title: String, due: Date?, allDay: Bool, notes: String) -> Bool {
+        guard let reminder = reminder(item) else { return false }
         reminder.title = title
         reminder.notes = notes.isEmpty ? nil : notes
         let parts: Set<Calendar.Component> = allDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
         reminder.dueDateComponents = due.map { Calendar.current.dateComponents(parts, from: $0) }
-        save(reminder)
+        return save(reminder)
     }
 
     func delete(_ item: Item) {
         guard let reminder = reminder(item) else { return }
-        let entry = TrashEntry(title: reminder.title ?? "", notes: reminder.notes ?? "",
-                               due: reminder.dueDateComponents, calendarID: reminder.calendar?.calendarIdentifier,
-                               deletedAt: Date())
+        discard(TrashEntry(reminder)) {
+            do { try store.remove(reminder, commit: true) } catch {
+                store.reset()
+                throw error
+            }
+        }
+    }
+
+    /// The entry reaches the disk before the reminder goes: with no copy, nothing is removed.
+    func discard(_ entry: TrashEntry, remove: () throws -> Void) {
+        trash.insert(entry, at: 0)
+        guard persist() else {
+            trash.removeAll { $0.id == entry.id }
+            return
+        }
         do {
-            try store.remove(reminder, commit: true)
-            trash.insert(entry, at: 0)
-            persist()
+            try remove()
+            problem = nil
             agenda.reload()
         } catch {
             problem = error.localizedDescription
+            trash.removeAll { $0.id == entry.id }
+            persist()
         }
     }
 
     func restore(_ entry: TrashEntry) {
         let reminder = EKReminder(eventStore: store)
-        reminder.title = entry.title
-        reminder.notes = entry.notes.isEmpty ? nil : entry.notes
-        reminder.dueDateComponents = entry.due
+        entry.fill(reminder)
         reminder.calendar = entry.calendarID.flatMap { store.calendar(withIdentifier: $0) } ?? store.defaultCalendarForNewReminders()
-        if save(reminder) {
+        bringBack(entry, as: reminder.calendarItemIdentifier) { save(reminder) }
+    }
+
+    /// The entry takes the name of the new reminder before that is saved, so that one of the two always tells about the other.
+    func bringBack(_ entry: TrashEntry, as id: String, save: () -> Bool) {
+        guard let index = trash.firstIndex(where: { $0.id == entry.id }) else { return }
+        let before = trash[index].itemID
+        trash[index].itemID = id
+        guard persist() else {
+            trash[index].itemID = before
+            return
+        }
+        if save() {
             trash.removeAll { $0.id == entry.id }
             persist()
         }
@@ -130,6 +258,8 @@ final class Tasks: ObservableObject {
             return true
         } catch {
             problem = error.localizedDescription
+            // Forgets what was refused, or it would go in with the next save.
+            store.reset()
             return false
         }
     }
@@ -139,9 +269,11 @@ final class Tasks: ObservableObject {
         fileProblem = nil
     }
 
-    func persist() {
-        file.save(trash)
+    @discardableResult
+    func persist() -> Bool {
+        let saved = file.save(trash)
         fileProblem = file.problem
+        return saved
     }
 }
 
@@ -302,7 +434,7 @@ struct TodoView: View {
                             Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(color)
                             TextField(L("Nuova attività, poi Invio", "New task, then Return"), text: $draft)
                                 .textFieldStyle(.plain)
-                                .onSubmit { tasks.add(draft, due: due.date); draft = "" }
+                                .onSubmit { if tasks.add(draft, due: due.date) { draft = "" } }
                             Picker("", selection: $due) {
                                 ForEach(DueChoice.allCases, id: \.self) { Text($0.title).tag($0) }
                             }
@@ -352,7 +484,7 @@ struct TodoView: View {
             }
             .frame(height: 52)
         } else if let problem = tasks.fileProblem {
-            FileProblemBanner(problem: problem, retry: tasks.persist, dismiss: tasks.dismissFileProblem)
+            FileProblemBanner(problem: problem, retry: { tasks.persist() }, dismiss: tasks.dismissFileProblem)
         } else if let problem = tasks.problem {
             BannerCard(icon: "exclamationmark.triangle", color: .red, title: L("Qualcosa non è andato", "Something went wrong"), detail: problem) { EmptyView() }
                 .frame(height: 52)
@@ -429,6 +561,10 @@ struct TodoView: View {
             }
             .padding(.vertical, 3)
             .transition(.opacity.combined(with: .move(edge: .trailing)))
+        }
+        if !tasks.trash.isEmpty {
+            Muted(L("Tag, sottoattività, immagini e contrassegni non si possono ripristinare.", "Tags, subtasks, images and flags cannot be restored."))
+                .padding(.top, 4)
         }
     }
 }
@@ -513,8 +649,7 @@ struct TaskEditor: View {
                 Spacer()
                 Chip(title: L("Annulla", "Cancel"), action: done)
                 Chip(title: L("Salva", "Save"), color: .blue) {
-                    tasks.update(item, title: title, due: hasDue ? due : nil, allDay: allDay, notes: notes)
-                    done()
+                    if tasks.update(item, title: title, due: hasDue ? due : nil, allDay: allDay, notes: notes) { done() }
                 }
             }
         }

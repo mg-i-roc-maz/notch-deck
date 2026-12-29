@@ -125,7 +125,8 @@ final class Dashboard: ObservableObject {
     @Published private(set) var fileProblem: FileProblem?
     private let file: SavedFile<[Profile]>
     private let defaults: UserDefaults
-    private var lastAutoHour = -1
+    /// The scheduled profile last switched to, and the day its hours began.
+    private var lastWindow: (id: UUID, day: Date)?
 
     init(folder: URL = supportFolder.appendingPathComponent("NotchDeck"), defaults: UserDefaults = .standard) {
         file = SavedFile(folder.appendingPathComponent("dashboard.json"))
@@ -193,12 +194,20 @@ final class Dashboard: ObservableObject {
         set { if let index = profiles.firstIndex(where: { $0.id == newValue.id }) { profiles[index] = newValue } }
     }
 
-    /// Switches to the profile whose hours include now, once per hour so a manual choice is kept meanwhile.
-    func autoSwitch() {
-        let hour = Calendar.current.component(.hour, from: Date())
-        guard hour != lastAutoHour else { return }
-        lastAutoHour = hour
-        if let match = profiles.first(where: { $0.auto && $0.covers(hour: hour) }) { currentID = match.id }
+    /// Switches to the profile whose hours include now, once each time those hours begin, so a manual choice is kept until they end.
+    func autoSwitch(at now: Date = Date()) {
+        let calendar = Calendar.current
+        let hour = calendar.component(.hour, from: now)
+        guard let match = profiles.first(where: { $0.auto && $0.covers(hour: hour) }) else {
+            lastWindow = nil
+            return
+        }
+        var day = calendar.startOfDay(for: now)
+        // Overnight hours began yesterday.
+        if match.from > match.to, hour < match.to { day = calendar.date(byAdding: .day, value: -1, to: day) ?? day }
+        guard lastWindow?.id != match.id || lastWindow?.day != day else { return }
+        lastWindow = (match.id, day)
+        if currentID != match.id { currentID = match.id }
     }
 
     func addProfile() {
@@ -746,7 +755,7 @@ private struct TileCard: View {
                 if dashboard.editing {
                     editBadges
                 } else if sizeable {
-                    SizeBar(chosen: dashboard.size(kind), title: kind.title, visible: active) { resize($0) }
+                    SizeBar(chosen: dashboard.size(kind), shown: size, title: kind.title, visible: active) { resize($0) }
                 }
             }
             .overlay(alignment: .trailing) {
@@ -760,11 +769,12 @@ private struct TileCard: View {
             .modifier(TileDrop(enabled: dashboard.editing, targeted: $targeted) { dashboard.drop($0, at: index) })
             .modifier(TileDrag(enabled: dashboard.editing, payload: "tile:" + kind.rawValue, kind: kind))
             .contextMenu {
-                if !dashboard.editing { SizeMenu(chosen: dashboard.size(kind)) { resize($0) } }
+                if !dashboard.editing { SizeMenu(chosen: dashboard.size(kind), shown: size) { resize($0) } }
             }
             .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
             .accessibilityAddTraits(dashboard.editing ? .isButton : [])
             .accessibilityHint(dashboard.editing ? L("Trascinala per spostarla, o toccala per cambiarla", "Drag it to move it, or tap it to change it") : "")
+            .accessibilityValue([dashboard.size(kind).name, dashboard.size(kind).note(shown: size)].compactMap { $0 }.joined(separator: ". "))
             .accessibilityAdjustableAction { way in
                 let step = dashboard.size(kind).step + (way == .increment ? 1 : -1)
                 if TileSize.allCases.indices.contains(step) { resize(TileSize.allCases[step]) }
@@ -1341,6 +1351,11 @@ private struct WeatherTile: View {
         if let now = weather.now {
             HStack(spacing: 5) {
                 Glance(value: "\(Int(now.temperature.rounded()))°").fixedSize()
+                if let problem = weather.problem {
+                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 10)).foregroundStyle(.orange)
+                        .help(L("Dato delle \(timeText(weather.updated)). ", "From \(timeText(weather.updated)). ") + problem)
+                        .accessibilityLabel(L("Dato delle \(timeText(weather.updated)). ", "From \(timeText(weather.updated)). ") + problem)
+                }
                 // The words where they fit, or else the symbol.
                 ViewThatFits(in: .horizontal) {
                     Text(now.text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).fixedSize()
