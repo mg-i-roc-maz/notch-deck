@@ -9,8 +9,9 @@ struct Conditions {
     let wind: Double
     let code: Int
     let isDay: Bool
-    /// Every two hours from the second hour ahead, in the city's own time.
+    /// The next hours, one by one, and when the sun sets, in the city's own time.
     var hours: [Hour] = []
+    var sunset = ""
     var tomorrow: (high: Double, low: Double)?
 
     struct Hour: Identifiable {
@@ -123,6 +124,11 @@ final class Weather: ObservableObject {
         func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
         func numbers(_ value: Any?) -> [Double] { (value as? [Any])?.map(number) ?? [] }
         let highs = numbers(daily["temperature_2m_max"]), lows = numbers(daily["temperature_2m_min"])
+        let shift = (root["utc_offset_seconds"] as? NSNumber)?.doubleValue ?? 0
+        let sunset = numbers(daily["sunset"]).first.map { set in
+            let minutes = Int((set + shift) / 60) % 1440
+            return String(format: "%d:%02d", minutes / 60, minutes % 60)
+        } ?? ""
         now = Conditions(temperature: number(current["temperature_2m"]),
                          high: highs.first ?? 0,
                          low: lows.first ?? 0,
@@ -130,7 +136,7 @@ final class Weather: ObservableObject {
                          wind: number(current["wind_speed_10m"]),
                          code: Int(number(current["weather_code"])),
                          isDay: number(current["is_day"]) == 1,
-                         hours: hours(root), tomorrow: highs.count > 1 && lows.count > 1 ? (highs[1], lows[1]) : nil)
+                         hours: hours(root), sunset: sunset, tomorrow: highs.count > 1 && lows.count > 1 ? (highs[1], lows[1]) : nil)
         problem = nil
         // No sunrise or sunset where the sun stays up, or down, all day: the last ones are kept.
         if let rise = numbers(daily["sunrise"]).first, let set = numbers(daily["sunset"]).first, rise > 0, set > rise {
@@ -147,7 +153,7 @@ final class Weather: ObservableObject {
         guard degrees.count == times.count, codes.count == times.count, days.count == times.count else { return [] }
         let shift = (root["utc_offset_seconds"] as? NSNumber)?.doubleValue ?? 0
         let now = Date().timeIntervalSince1970
-        return times.indices.filter { times[$0] > now }.enumerated().filter { $0.offset % 2 == 1 }.prefix(5).map { _, index in
+        return times.indices.filter { times[$0] > now }.prefix(10).map { index in
             let hour = Int((times[index] + shift) / 3600) % 24
             return Conditions.Hour(id: times[index], name: "\(hour)", temperature: degrees[index],
                                    symbol: Conditions.symbol(Int(codes[index]), isDay: days[index] == 1))

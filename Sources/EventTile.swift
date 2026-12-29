@@ -1,15 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// The first tile: a Health reminder waiting, the next meeting or the day. Large unless another tile takes its room.
+/// The first tile: a Health reminder waiting, the next meeting or the day. Large until another size is chosen.
 struct EventTile: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
     @ObservedObject var agenda: Agenda
     @ObservedObject var health: Health
+    /// What it has room for, which can be more than the size chosen.
     let size: TileSize
     @State private var hovering = false
+    @State private var pulled = false
 
     private struct Act {
         let title: String
@@ -35,19 +37,52 @@ struct EventTile: View {
 
     private func tile(_ face: Face) -> some View {
         let open = face.opens.flatMap { settings.isOn($0) ? $0 : nil }
-        let short = settings.hideWidgetHeaders && size != .large
-        return VStack(alignment: .leading, spacing: size == .large ? 3 : 1) {
+        let short = settings.hideWidgetHeaders && !size.tall
+        let active = (hovering || pulled) && !dashboard.editing
+        let selected = dashboard.editing && dashboard.selection == .event
+        return HStack(spacing: 24) {
+            text(face, open: open, short: short)
+            if size == .extra {
+                TileDetails(kind: .events, size: size, model: model, later: face.opens == .calendar).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
+            }
+        }
+        .padding(.horizontal, 11).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(TileSurface(fill: dashboard.current.solid == true ? RGB(0x1f5fc4).color : nil, lit: active && open != nil))
+        .overlay { if selected { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.blue, lineWidth: 2) } }
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .onTapGesture {
+            if dashboard.editing { dashboard.selection = .event } else if let open { model.module = open }
+        }
+        .overlay(alignment: .topTrailing) {
+            if !dashboard.editing, !short {
+                SizeBar(chosen: dashboard.size(nil), title: L("Prossimo evento", "Next event")) { dashboard.resize(nil, $0) }
+                    .opacity(active ? 1 : 0).allowsHitTesting(active)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !dashboard.editing { EdgeGrip(size: size, chosen: dashboard.size(nil), visible: active, model: model, pulled: $pulled) { dashboard.resize(nil, $0) } }
+        }
+        .opacity(dashboard.editing && !selected ? 0.7 : 1)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: active)
+        .contextMenu { if !dashboard.editing { SizeMenu(chosen: dashboard.size(nil)) { dashboard.resize(nil, $0) } } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("Prossimo evento", "Next event"))
+    }
+
+    private func text(_ face: Face, open: Module?, short: Bool) -> some View {
+        VStack(alignment: .leading, spacing: size.tall ? 3 : 1) {
             if !short {
                 HStack(spacing: 5) {
                     if let beat = face.beat { NowDot(color: beat, size: 6) }
                     Text(face.top).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 }
-                .padding(.trailing, size == .large ? 0 : 20)
             }
             HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: size == .large ? 3 : 1) {
-                    Text(face.title).font(.system(size: size == .large ? 20 : 14, weight: .semibold)).lineLimit(size == .large ? 2 : 1)
-                    Text(short ? face.top + " · " + face.detail : face.detail).font(.system(size: size == .large ? 12 : 11))
+                VStack(alignment: .leading, spacing: size.tall ? 3 : 1) {
+                    Text(face.title).font(.system(size: size.tall ? 20 : 14, weight: .semibold)).lineLimit(size.tall ? 2 : 1)
+                    Text(short ? face.top + " · " + face.detail : face.detail).font(.system(size: size.tall ? 12 : 11))
                         .foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -58,7 +93,7 @@ struct EventTile: View {
                 }
             }
             Spacer(minLength: 0)
-            if size == .large {
+            if size.tall {
                 HStack(spacing: 8) {
                     ForEach(Array(face.acts.enumerated()), id: \.offset) { _, act in pill(act) }
                     if face.opens == .calendar, open != nil {
@@ -67,25 +102,7 @@ struct EventTile: View {
                 }
             }
         }
-        .padding(.horizontal, 11).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(TileSurface(fill: dashboard.current.solid == true ? RGB(0x1f5fc4).color : nil, lit: hovering && open != nil && !dashboard.editing))
-        .contentShape(RoundedRectangle(cornerRadius: 16))
-        .onTapGesture { if let open, !dashboard.editing { model.module = open } }
-        .overlay(alignment: .topTrailing) {
-            if size != .large, !dashboard.editing, !settings.hideWidgetHeaders {
-                SizeButton(large: false, title: L("Ingrandisci il prossimo evento", "Enlarge the next event")) { dashboard.resize(nil, .small) }
-                    .opacity(hovering ? 1 : 0)
-            }
-        }
-        .opacity(dashboard.editing ? 0.6 : 1)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
-        .contextMenu {
-            if size != .large, !dashboard.editing { Button(L("Grande", "Large")) { dashboard.resize(nil, .small) } }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("Prossimo evento", "Next event"))
+        .frame(maxWidth: size == .extra ? 260 : .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func pill(_ act: Act) -> some View {
@@ -142,22 +159,132 @@ struct TileSurface: View {
     }
 }
 
-/// The white button in the corner that makes a tile large, or small again.
-struct SizeButton: View {
-    let large: Bool
+/// The four sizes, in the corner of a tile under the pointer: one click for each.
+struct SizeBar: View {
+    let chosen: TileSize
     let title: String
-    let action: () -> Void
+    let pick: (TileSize) -> Void
+
     var body: some View {
-        Button(action: action) {
-            Image(systemName: large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 10, weight: .bold)).foregroundStyle(.black)
-                .frame(width: 24, height: 24)
-                .background(Color.white, in: Circle())
-                .contentShape(Circle())
+        HStack(spacing: 0) {
+            ForEach(TileSize.allCases, id: \.self) { size in
+                Button { pick(size) } label: {
+                    Text(size.letter).font(.system(size: 11, weight: .bold)).foregroundStyle(size == chosen ? .white : .black)
+                        .frame(width: 23, height: 20)
+                        .background(size == chosen ? Color.blue : .clear, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .help(size.name)
+                .accessibilityLabel("\(title): \(size.name)")
+                .accessibilityAddTraits(size == chosen ? .isSelected : [])
+            }
         }
-        .buttonStyle(PressStyle())
-        .padding(7)
-        .help(title)
-        .accessibilityLabel(title)
+        .padding(2)
+        .background(Color.white, in: Capsule())
+        .padding(6)
+    }
+}
+
+/// The same sizes in the menu of the right click.
+struct SizeMenu: View {
+    let chosen: TileSize
+    let pick: (TileSize) -> Void
+    var body: some View {
+        Picker(L("Misura", "Size"), selection: Binding(get: { chosen }, set: pick)) {
+            ForEach(TileSize.allCases, id: \.self) { Text("\($0.letter) · \($0.name)").tag($0) }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+extension TileSize {
+    var name: String {
+        switch self {
+        case .small: return L("Piccola", "Small")
+        case .medium: return L("Media", "Medium")
+        case .large: return L("Grande", "Large")
+        case .extra: return L("Molto grande", "Extra large")
+        }
+    }
+}
+
+/// The right edge of a tile: pulled, it goes from S to M, L and XL, and back.
+struct EdgeGrip: View {
+    /// What the tile shows now, where the pull starts from.
+    let size: TileSize
+    let chosen: TileSize
+    let visible: Bool
+    let model: Model
+    @Binding var pulled: Bool
+    let pick: (TileSize) -> Void
+
+    var body: some View {
+        Capsule().fill(Color.white).frame(width: 5, height: 24)
+            .opacity(visible ? 1 : 0)
+            .frame(width: 11, height: 44)
+            .overlay { EdgeHandle(pressed: pull) }
+            .modifier(EdgePointer())
+            .accessibilityHidden(true)
+    }
+
+    /// Follows the mouse from the press to the release. The tile changes size and place under the pointer during the pull, and
+    /// its views can be made again: the pull listens to the app's events and keeps what it needs, so it does not depend on them.
+    private func pull() {
+        let (from, shown, chosen, model, pulled, pick) = (NSEvent.mouseLocation.x, size, chosen, model, $pulled, pick)
+        pulled.wrappedValue = true
+        model.pulling = true
+        var monitor: Any?
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { event in
+            if event.type == .leftMouseDragged {
+                let way = NSEvent.mouseLocation.x - from
+                let steps = [26.0, 110, 220].filter { abs(way) >= $0 }.count
+                let step = min(max(shown.step + (way < 0 ? -steps : steps), 0), TileSize.allCases.count - 1)
+                // Pulled back to where it was taken, it returns as it was.
+                pick(steps == 0 ? chosen : TileSize.allCases[step])
+                return event
+            }
+            if let current = monitor { NSEvent.removeMonitor(current) }
+            monitor = nil
+            pulled.wrappedValue = false
+            // The pull can end outside the panel: time to come back before it closes.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                model.pulling = false
+            }
+            return event
+        }
+    }
+}
+
+/// Where the edge is pressed: AppKit, so that the press is neither a click on the tile nor a drag of the panel.
+private struct EdgeHandle: NSViewRepresentable {
+    let pressed: () -> Void
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) { view.pressed = pressed }
+
+    final class Handle: NSView {
+        var pressed: () -> Void = {}
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { pressed() }
+        override func mouseDragged(with event: NSEvent) {}
+        override func mouseUp(with event: NSEvent) {}
+    }
+}
+
+/// The pointer of an edge that can be pulled, where macOS lets a view choose it.
+private struct EdgePointer: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.0)
+        if #available(macOS 15, *) {
+            content.pointerStyle(.frameResize(position: .trailing))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }

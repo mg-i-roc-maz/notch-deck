@@ -1,77 +1,120 @@
 import Foundation
 
-/// How much room a tile takes in the mosaic: one cell, two in a row, or a square of four.
+/// How much room a tile takes in the mosaic: one cell, two in a row, a square of four, or two whole rows.
 enum TileSize: String, Codable, CaseIterable {
-    case small, medium, large
+    case small, medium, large, extra
     var step: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+    var letter: String { ["S", "M", "L", "XL"][step] }
+    /// Two rows high.
+    var tall: Bool { step >= 2 }
 }
 
-/// Where the tiles go: five columns, two rows up to six tiles and three rows with more. The next event comes first and is large,
-/// until a tile is made bigger; then it gives up its room. The mosaic is always full, so its height never changes with the sizes.
+/// Where the tiles go: five columns, and as many rows as the sizes need. The mosaic is always full: a tile may get a little more
+/// room than its size, never less, so that no hole is left.
 enum Mosaic {
     static let columns = 5
 
     /// In cells.
     struct Place: Equatable {
-        var x, y, width, height: Int
-        var size: TileSize { height > 1 ? .large : width > 1 ? .medium : .small }
+        var x = 0, y = 0, width = 0, height = 0
+        /// What the tile has room to show.
+        var size: TileSize {
+            if height > 1, width > 1 { return width == Mosaic.columns ? .extra : .large }
+            return width > 1 ? .medium : .small
+        }
     }
 
-    static func rows(_ count: Int) -> Int { count > 6 ? 3 : 2 }
-
-    /// - count: the tiles, without the next event.
-    /// - big: the place in the list of the tile made bigger, if any.
-    static func places(_ count: Int, big: Int? = nil, size: TileSize = .small) -> (event: Place, tiles: [Place]) {
-        let three = rows(count) == 3
-        guard let big, size != .small, (0..<count).contains(big) else {
-            let event = Place(x: 0, y: 0, width: 2, height: 2)
-            let top = three ? 2 : count / 2
-            let second = three ? 2 : count - top
-            return (event, row(0, from: 2, cells: 3, count: top) + row(1, from: 2, cells: 3, count: second, flipped: true)
-                    + (three ? row(2, from: 0, cells: 5, count: count - 4) : []))
-        }
-        let place: Place
-        let event: Place
-        var rest: [Place]
-        if size == .large {
-            if count == 6 {
-                // One cell each: the tile grows near where it was.
-                let column = min(big + 1, 3)
-                place = Place(x: column, y: 0, width: 2, height: 2)
-                rest = (0..<2).flatMap { y in (0..<columns).filter { $0 < column || $0 > column + 1 }.map { Place(x: $0, y: y, width: 1, height: 1) } }
-            } else {
-                place = Place(x: 3, y: 0, width: 2, height: 2)
-                let top = three ? 2 : count / 2
-                let second = three ? 2 : count - top
-                rest = row(0, from: 0, cells: 3, count: top) + row(1, from: 0, cells: 3, count: second, flipped: true)
-                    + (three ? row(2, from: 0, cells: 5, count: count - 4) : [])
-            }
-            event = rest.removeFirst()
-        } else {
-            event = Place(x: 0, y: 0, width: 2, height: three ? 2 : 1)
-            let beside = count > 3
-            place = Place(x: 2, y: 0, width: beside ? 2 : 3, height: 1)
-            rest = beside ? [Place(x: 4, y: 0, width: 1, height: 1)] : []
-            let left = count - 1 - rest.count
-            if three {
-                rest += row(1, from: 2, cells: 3, count: 2, flipped: true) + row(2, from: 0, cells: 5, count: left - 2)
-            } else {
-                rest += row(1, from: 0, cells: 5, count: left)
+    /// The place of each tile, given their sizes in order.
+    static func places(_ sizes: [TileSize]) -> (tiles: [Place], rows: Int) {
+        var tiles = Array(repeating: Place(), count: sizes.count)
+        var queue = Array(sizes.indices)
+        var y = 0
+        func width(_ tile: Int) -> Int { sizes[tile] == .small ? 1 : 2 }
+        func take(_ used: [Int]) { queue.removeAll { used.contains($0) } }
+        /// The tiles, in order, that fit side by side.
+        func fitting(_ pool: [Int], _ cells: Int) -> [Int] {
+            var left = cells
+            return pool.filter { tile in
+                guard width(tile) <= left else { return false }
+                left -= width(tile)
+                return true
             }
         }
-        rest.insert(place, at: big)
-        return (event, rest)
-    }
-
-    /// Fills a row: the cells left over widen the first tiles, or the last ones when flipped.
-    private static func row(_ y: Int, from x: Int, cells: Int, count: Int, flipped: Bool = false) -> [Place] {
-        guard count > 0 else { return [] }
-        var widths = (0..<count).map { cells / count + ($0 < cells % count ? 1 : 0) }
-        if flipped { widths.reverse() }
-        var next = x
-        return widths.map { width in
-            defer { next += width }
-            return Place(x: next, y: y, width: width, height: 1)
+        /// Fills a row: the cells left over widen the first tiles, or the last ones when flipped.
+        func row(_ row: [Int], from x: Int, cells: Int, at y: Int, flipped: Bool = false) {
+            var widths = row.map(width)
+            for extra in 0..<max(cells - widths.reduce(0, +), 0) {
+                let next = extra % row.count
+                widths[flipped ? row.count - 1 - next : next] += 1
+            }
+            var x = x
+            for (tile, width) in zip(row, widths) {
+                tiles[tile] = Place(x: x, y: y, width: width, height: 1)
+                x += width
+            }
         }
+
+        while let first = queue.first {
+            if sizes[first] == .extra {
+                tiles[first] = Place(x: 0, y: y, width: columns, height: 2)
+                take([first])
+                y += 2
+                continue
+            }
+            let short = queue.filter { !sizes[$0].tall }
+            let large = queue.filter { sizes[$0] == .large }
+            if large.count > 1, large[0] == first {
+                // Two large ones side by side, and two small ones in the column left.
+                let column = Array(short.filter { sizes[$0] == .small }.prefix(2))
+                tiles[large[0]] = Place(x: 0, y: y, width: 2, height: 2)
+                if column.isEmpty || (short.count - column.count == 1 && large.count == 2) {
+                    tiles[large[1]] = Place(x: 2, y: y, width: 3, height: 2)
+                    take([large[0], large[1]])
+                } else {
+                    tiles[large[1]] = Place(x: 2, y: y, width: 2, height: 2)
+                    for (row, tile) in column.enumerated() { tiles[tile] = Place(x: 4, y: y + row, width: 1, height: column.count == 1 ? 2 : 1) }
+                    take([large[0], large[1]] + column)
+                }
+                y += 2
+            } else if let tile = large.first {
+                // A large one, on the left if it comes first, with two rows of three cells beside it.
+                let leads = tile == first
+                if short.isEmpty {
+                    tiles[tile] = Place(x: 0, y: y, width: columns, height: 2)
+                    take([tile])
+                } else if short.count == 1 {
+                    let wide = width(short[0])
+                    tiles[tile] = Place(x: leads ? 0 : wide, y: y, width: columns - wide, height: 2)
+                    tiles[short[0]] = Place(x: leads ? columns - wide : 0, y: y, width: wide, height: 2)
+                    take([tile, short[0]])
+                } else {
+                    var top = fitting(short, 3)
+                    var bottom = fitting(short.filter { !top.contains($0) }, 3)
+                    var left = short.count - top.count - bottom.count
+                    if bottom.isEmpty || (left == 0 && top.count - bottom.count > 1) { bottom.insert(top.removeLast(), at: 0) }
+                    // One or two left alone would fill a whole row: better three below and fewer here.
+                    while left > 0, left < 3, large.count == 1, max(top.count, bottom.count) > 1, top.count + bottom.count > 3 {
+                        if top.count > bottom.count { top.removeLast() } else { bottom.removeLast() }
+                        left += 1
+                    }
+                    tiles[tile] = Place(x: leads ? 0 : 3, y: y, width: 2, height: 2)
+                    row(top, from: leads ? 2 : 0, cells: 3, at: y)
+                    row(bottom, from: leads ? 2 : 0, cells: 3, at: y + 1, flipped: true)
+                    take([tile] + top + bottom)
+                }
+                y += 2
+            } else {
+                var line = fitting(short, columns)
+                var after = short.filter { !line.contains($0) }
+                while !after.isEmpty, after.count < line.count - 1, let last = line.last,
+                      after.reduce(width(last), { $0 + width($1) }) <= columns {
+                    after.insert(line.removeLast(), at: 0)
+                }
+                row(line, from: 0, cells: columns, at: y)
+                take(line)
+                y += 1
+            }
+        }
+        return (tiles, y)
     }
 }

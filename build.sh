@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.40"
+VERSION="0.41"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -47,24 +47,25 @@ SWIFT
 xcrun swiftc Sources/TOTP.swift build/main.swift -o build/totp-test
 build/totp-test
 rm build/totp-test build/main.swift
-# Check the mosaic: no holes and no overlaps with any number of tiles and any size. And the light: dawn at sunrise, dusk at sunset.
+# Check the mosaic: no holes, no overlaps and no tile smaller than asked, whatever the sizes. And the light: dawn at sunrise, dusk at sunset.
 cat > build/main.swift <<'SWIFT'
 import Foundation
-for count in 3...8 {
-    for big in [nil] + (0..<count).map(Optional.some) {
-        for size in TileSize.allCases {
-            let map = Mosaic.places(count, big: big, size: size)
-            precondition(map.tiles.count == count)
-            var cells: [String] = []
-            for p in [map.event] + map.tiles {
-                precondition(p.x >= 0 && p.x + p.width <= Mosaic.columns && p.y + p.height <= Mosaic.rows(count), "\(count) \(p)")
-                for x in p.x..<(p.x + p.width) { for y in p.y..<(p.y + p.height) { cells.append("\(x),\(y)") } }
-            }
-            precondition(cells.count == Mosaic.columns * Mosaic.rows(count) && Set(cells).count == cells.count, "\(count) \(String(describing: big)) \(size)")
-            if let big, size != .small { precondition(map.tiles[big].size == size) } else { precondition(map.event.size == .large) }
+var sizes: [[TileSize]] = [[]]
+for _ in 1...7 {
+    sizes = sizes.flatMap { list in TileSize.allCases.map { list + [$0] } }
+    for list in sizes {
+        let map = Mosaic.places(list)
+        var cells = Set<Int>(), covered = 0
+        for (p, size) in zip(map.tiles, list) {
+            precondition(p.x >= 0 && p.x + p.width <= Mosaic.columns && p.y >= 0 && p.y + p.height <= map.rows, "\(list) \(p)")
+            precondition(p.width >= [1, 2, 2, 5][size.step] && p.height >= (size.tall ? 2 : 1), "\(list) \(p)")
+            for x in p.x..<(p.x + p.width) { for y in p.y..<(p.y + p.height) { cells.insert(y * 5 + x); covered += 1 } }
         }
+        precondition(cells.count == map.rows * 5 && covered == cells.count, "\(list)")
     }
 }
+precondition(Mosaic.places([.large] + Array(repeating: .small, count: 6)).rows == 2)
+precondition(Mosaic.places([.large] + Array(repeating: .small, count: 8)).rows == 3)
 print("Mosaic ok")
 let rise = Date(timeIntervalSince1970: 1_800_000_000)
 let sun = Daylight(sunrise: rise, sunset: rise.addingTimeInterval(9 * 3600))
@@ -80,7 +81,7 @@ for length in [0.0, 1, 23, 24] { for hour in 0..<48 {
 } }
 print("Daylight ok")
 SWIFT
-xcrun swiftc Sources/Mosaic.swift Sources/Daylight.swift build/main.swift -o build/mosaic-test
+xcrun swiftc -O Sources/Mosaic.swift Sources/Daylight.swift build/main.swift -o build/mosaic-test
 build/mosaic-test
 rm build/mosaic-test build/main.swift
 # Check the disk report: only cache folders are measured, heaviest first.
