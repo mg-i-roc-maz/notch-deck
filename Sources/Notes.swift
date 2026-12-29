@@ -144,7 +144,7 @@ final class Notes: ObservableObject {
         all[index].updated = Date()
         // Saved shortly after typing stops, not on every key.
         pending?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.save() } }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { _ = self?.save() } }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
