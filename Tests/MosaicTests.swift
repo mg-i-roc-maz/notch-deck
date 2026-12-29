@@ -3,8 +3,10 @@ import Foundation
 /// Check the mosaic: no holes, no overlaps and no tile smaller than asked, whatever the sizes. And the light: dawn at sunrise, dusk at sunset.
 func testMosaic() {
     var sizes: [[TileSize]] = [[]]
-    for _ in 1...7 {
-        sizes = sizes.flatMap { list in TileSize.allCases.map { list + [$0] } }
+    for count in 1...9 {
+        // Every combination up to seven tiles; then, up to a full dashboard, many made at random.
+        if count <= 7 { sizes = sizes.flatMap { list in TileSize.allCases.map { list + [$0] } } }
+        else { sizes = (0..<20_000).map { _ in (0..<Int.random(in: 8...16)).map { _ in TileSize.allCases.randomElement()! } } }
         for list in sizes {
             let map = Mosaic.places(list)
             var cells = Set<Int>(), covered = 0
