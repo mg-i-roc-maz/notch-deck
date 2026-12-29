@@ -1,0 +1,16 @@
+import Foundation
+
+testTOTP()
+testMosaic()
+testDiskScan()
+testUnusedApps()
+testMemoryScan()
+testDocker()
+testFileTools()
+testHosts()
+testClipboard()
+testClipboardUnreadableList()
+testProcesses()
+testSavedFiles()
+await testNotes()
+print("All tests passed")

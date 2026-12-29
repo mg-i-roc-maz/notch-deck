@@ -110,12 +110,7 @@ final class Updater: ObservableObject {
     private struct InstallError: Error {}
 
     private nonisolated static func run(_ tool: String, _ arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        try process.run()
-        process.waitUntilExit()
-        if process.terminationStatus != 0 { throw InstallError() }
+        guard runTool(tool, arguments, timeout: 600).status == 0 else { throw InstallError() }
     }
 
     private nonisolated static func replace(_ target: URL, with zip: URL, version: String) throws {

@@ -11,7 +11,7 @@ struct MemoryUser: Identifiable, Equatable {
     var canQuit = false
 }
 
-/// Who takes the memory, from the list of processes. Foundation only, so build.sh can test it.
+/// Who takes the memory, from the list of processes. Tested in Tests/.
 enum MemoryScan {
     /// The output of `ps`: process, resident kilobytes and executable of each one.
     static func processes() -> String { runTool("/bin/ps", ["-axww", "-o", "pid=,rss=,comm="]).output }

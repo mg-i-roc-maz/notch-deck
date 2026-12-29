@@ -48,50 +48,78 @@ final class Notes: ObservableObject {
     @Published var selected: UUID?
     @Published private(set) var problem: NotesProblem?
     @Published private(set) var syncing = false
-    private let file = supportFolder.appendingPathComponent("NotchDeck/notes.json")
+    @Published private(set) var fileProblem: FileProblem?
+    private let file: SavedFile<[Note]>
+    private let defaults: UserDefaults
+    /// Sends a request to the Notes app; the tests answer in its place.
+    private let service: Service
+    typealias Service = ([String: Any]) async -> (reply: Reply?, failure: NotesProblem?)
     private var pending: DispatchWorkItem?
     private var lastSync = Date.distantPast
     /// Something was added while a sync was running: run another one after it.
     private var again = false
     /// Notes deleted here, still to be deleted in the Notes app.
-    private var deletes: [String] = UserDefaults.standard.stringArray(forKey: "notesDeletes") ?? [] {
-        didSet { UserDefaults.standard.set(deletes, forKey: "notesDeletes") }
+    private var deletes: [String] {
+        didSet { defaults.set(deletes, forKey: "notesDeletes") }
+    }
+    /// The text of the notes sent to be created and not confirmed yet, by local id. One that is no longer in `all` was deleted
+    /// meanwhile: it goes to `deletes` as soon as its id in the Notes app is known, even after a restart.
+    private var sent: [String: String] {
+        didSet { defaults.set(sent, forKey: "notesSent") }
     }
 
-    init() {
-        if let data = try? Data(contentsOf: file), let notes = try? JSONDecoder().decode([Note].self, from: data) {
+    init(folder: URL = supportFolder.appendingPathComponent("NotchDeck"), defaults: UserDefaults = .standard,
+         service: @escaping Service = Notes.run) {
+        file = SavedFile(folder.appendingPathComponent("notes.json"))
+        self.defaults = defaults
+        self.service = service
+        deletes = defaults.stringArray(forKey: "notesDeletes") ?? []
+        sent = defaults.dictionary(forKey: "notesSent") as? [String: String] ?? [:]
+        switch file.load() {
+        case .found(let notes): all = notes
+        case .recovered(let notes):
             all = notes
-        } else if let old = try? String(contentsOf: supportFolder.appendingPathComponent("NotchDeck/notes.md"), encoding: .utf8),
-                  !old.isEmpty {
-            // Quick notes from version 0.4 and earlier become the first note.
-            all = [Note(body: L("Note rapide", "Quick notes") + "\n" + old)]
             save()
+        case .lost: break
+        case .missing:
+            // Quick notes from version 0.4 and earlier become the first note.
+            if let old = try? String(contentsOf: folder.appendingPathComponent("notes.md"), encoding: .utf8), !old.isEmpty {
+                all = [Note(body: L("Note rapide", "Quick notes") + "\n" + old)]
+                save()
+            }
         }
+        fileProblem = file.problem
         selected = all.first?.id
     }
 
     var latest: [String] { all.prefix(2).map(\.title) }
 
-    /// A note written from the Today card.
-    func add(_ text: String) {
+    /// A note written from the Today card. False when it could not be saved: it is not added, and stays where it was written.
+    @discardableResult func add(_ text: String) -> Bool {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return }
-        all.insert(Note(body: line), at: 0)
-        save()
+        guard !line.isEmpty else { return true }
+        return keep { all.insert(Note(body: line), at: 0) }
     }
 
-    /// A line at the end of the "Jottings" note, which is created the first time.
-    func jot(_ text: String) {
+    /// A line at the end of the "Jottings" note, which is created the first time. False when it could not be saved.
+    @discardableResult func jot(_ text: String) -> Bool {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return }
+        guard !line.isEmpty else { return true }
         let title = L("Appunti", "Jottings")
-        if let index = all.firstIndex(where: { $0.title == title }) {
+        guard let index = all.firstIndex(where: { $0.title == title }) else { return add(title + "\n" + line) }
+        return keep {
             all[index].body += (all[index].body.hasSuffix("\n") ? "" : "\n") + line
             all[index].updated = Date()
-            save()
-        } else {
-            add(title + "\n" + line)
         }
+    }
+
+    /// A change that stays only if it reaches the disk.
+    private func keep(_ change: () -> Void) -> Bool {
+        let before = all
+        change()
+        if save() { return true }
+        all = before
+        return false
     }
 
     func create() {
@@ -121,9 +149,15 @@ final class Notes: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
-    func save() {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(all).write(to: file, options: .atomic)
+    @discardableResult func save() -> Bool {
+        let saved = file.save(all)
+        if fileProblem != file.problem { fileProblem = file.problem }
+        return saved
+    }
+
+    func dismissFileProblem() {
+        file.problem = nil
+        fileProblem = nil
     }
 
     func syncIfDue() {
@@ -139,31 +173,55 @@ final class Notes: ObservableObject {
         let new = all.filter { $0.appleID == nil && !Notes.clean($0.body).isEmpty }
         let creates = new.map { ["key": $0.id.uuidString, "html": Notes.html($0.body)] }
         let first: [String: Any] = ["creates": creates, "deletes": deletes]
-        let sentDeletes = deletes
+        for note in new { sent[note.id.uuidString] = Notes.clean(note.body) }
         Task {
-            let (answer, failure) = await Notes.run(first)
+            let (answer, failure) = await service(first)
             guard let reply = answer else { return fail(failure) }
             // Notes created before an error keep their id, or the next sync would create them again.
             defer { save() }
-            if failure == nil { deletes.removeAll { sentDeletes.contains($0) } }
+            deletes.removeAll { reply.deleted.contains($0) }
             for (key, appleID) in reply.created {
                 if let index = all.firstIndex(where: { $0.id.uuidString == key }) {
                     all[index].appleID = appleID
                     // The text that was sent: the note may have changed meanwhile.
-                    all[index].synced = new.first { $0.id == all[index].id }.map { Notes.clean($0.body) }
+                    all[index].synced = sent[key]
+                } else {
+                    // Deleted here while it was being created there.
+                    deletes.append(appleID)
+                    again = true
                 }
+                sent[key] = nil
             }
             guard let remote = reply.notes, failure == nil else { return fail(failure) }
-            let merged = Notes.merge(all, remote)
+            // Deleted here after a creation whose answer never came: found again by the text that was sent.
+            for (key, text) in sent where !all.contains(where: { $0.id.uuidString == key }) {
+                let known = Set(all.compactMap(\.appleID) + deletes)
+                if let lost = remote.first(where: { !known.contains($0.id) && $0.text.map(Notes.clean) == text }) {
+                    deletes.append(lost.id)
+                    again = true
+                }
+            }
+            sent = [:]
+            // What is still to be deleted there must not come back here.
+            let merged = Notes.merge(all, remote.filter { !deletes.contains($0.id) })
             all = merged.notes
             if selected.map({ id in !all.contains { $0.id == id } }) ?? true { selected = all.first?.id }
+            var refused = reply.failed
             let updates = all.filter { merged.push.contains($0.id) }
             if !updates.isEmpty {
                 let second: [String: Any] = ["updates": updates.map { ["id": $0.appleID ?? "", "html": Notes.html($0.body)] }]
-                if let failure = await Notes.run(second).failure { return fail(failure) }
-                for note in updates {
+                let (answer, failure) = await service(second)
+                for note in updates where answer?.updated.contains(note.appleID ?? "") == true {
                     if let index = all.firstIndex(where: { $0.id == note.id }) { all[index].synced = Notes.clean(note.body) }
                 }
+                guard let answer, failure == nil else { return fail(failure) }
+                refused += answer.failed
+            }
+            let locked = Set(remote.filter { $0.text == nil }.map(\.id))
+            if let first = refused.first {
+                return fail(NotesProblem(code: first.code, message: first.message))
+            } else if all.contains(where: { $0.appleID.map(locked.contains) == true && Notes.clean($0.body) != $0.synced }) {
+                return fail(.failed(L("Una nota è bloccata in Note: le modifiche restano qui", "A note is locked in Notes: its edits stay here")))
             }
             problem = nil
             syncing = false
@@ -174,6 +232,7 @@ final class Notes: ObservableObject {
     private func fail(_ failure: NotesProblem?) {
         problem = failure ?? .noAnswer
         syncing = false
+        if again { sync() }
     }
 
     /// Decides, note by note, which side changed since the last sync. Notes edited on both sides keep the Notes app
@@ -237,15 +296,23 @@ final class Notes: ObservableObject {
         }.joined()
     }
 
-    private struct Reply: Decodable {
-        let created: [String: String]
-        let notes: [RemoteNote]?
-        let error: String?
-        let code: Int?
+    /// What the Notes app did, item by item: only what is listed here was done.
+    struct Reply: Decodable {
+        struct Failure: Decodable {
+            let code: Int
+            let message: String
+        }
+        var created: [String: String] = [:]
+        var updated: [String] = []
+        var deleted: [String] = []
+        var failed: [Failure] = []
+        var notes: [RemoteNote]?
+        var error: String?
+        var code: Int?
     }
 
     /// Runs the JavaScript for Automation script below in a background thread; the request goes on standard input.
-    nonisolated private static func run(_ request: [String: Any]) async -> (reply: Reply?, failure: NotesProblem?) {
+    nonisolated static func run(_ request: [String: Any]) async -> (reply: Reply?, failure: NotesProblem?) {
         guard let data = try? JSONSerialization.data(withJSONObject: request),
               let input = String(data: data, encoding: .utf8) else { return (nil, .failed("JSON")) }
         return await Task.detached {
@@ -265,26 +332,33 @@ final class Notes: ObservableObject {
     function run() {
       const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
       const input = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js || '{}')
-      const created = {}
+      const created = {}, updated = [], deleted = [], failed = []
+      const attempt = (work) => { try { work() } catch (e) { failed.push({code: e.errorNumber || 0, message: String(e.message || e)}) } }
       try {
       const app = Application('Notes')
       const account = app.defaultAccount()
       let folder = account.folders.whose({name: 'NotchDeck'})()[0]
       if (!folder) folder = app.make({new: 'folder', at: account, withProperties: {name: 'NotchDeck'}})
       for (const c of input.creates || []) {
-        created[c.key] = app.make({new: 'note', at: folder, withProperties: {body: c.html}}).id()
+        attempt(() => { created[c.key] = app.make({new: 'note', at: folder, withProperties: {body: c.html}}).id() })
       }
-      for (const u of input.updates || []) { try { app.notes.byId(u.id).body = u.html } catch (e) {} }
-      for (const id of input.deletes || []) { try { app.delete(app.notes.byId(id)) } catch (e) {} }
+      for (const u of input.updates || []) { attempt(() => { app.notes.byId(u.id).body = u.html; updated.push(u.id) }) }
+      for (const id of input.deletes || []) {
+        attempt(() => {
+          // -1728: no such note, so it is already gone.
+          try { app.delete(app.notes.byId(id)) } catch (e) { if (e.errorNumber !== -1728) throw e }
+          deleted.push(id)
+        })
+      }
       const ids = folder.notes.id()
       let texts = []
       // One note that cannot be read must not stop the others.
       try { texts = folder.notes.plaintext() } catch (e) {
         texts = ids.map(id => { try { return app.notes.byId(id).plaintext() } catch (e) { return null } })
       }
-      return JSON.stringify({created: created, notes: ids.map((id, i) => ({id: id, text: texts[i]}))})
+      return JSON.stringify({created: created, updated: updated, deleted: deleted, failed: failed, notes: ids.map((id, i) => ({id: id, text: texts[i]}))})
       } catch (e) {
-        return JSON.stringify({created: created, error: String(e.message || e), code: e.errorNumber || 0})
+        return JSON.stringify({created: created, updated: updated, deleted: deleted, failed: failed, error: String(e.message || e), code: e.errorNumber || 0})
       }
     }
     """
@@ -357,7 +431,9 @@ struct NotesView: View {
 
     /// The note being written, how long it is and when it was saved.
     @ViewBuilder private var banner: some View {
-        if let problem = notes.problem {
+        if let problem = notes.fileProblem {
+            FileProblemBanner(problem: problem, retry: { notes.save() }, dismiss: notes.dismissFileProblem)
+        } else if let problem = notes.problem {
             BannerCard(icon: "exclamationmark.triangle", color: .orange, title: L("Sincronizzazione con Note", "Syncing with Notes"), detail: problem.text) {
                 if problem == .denied {
                     Chip(title: L("Consenti", "Allow")) {

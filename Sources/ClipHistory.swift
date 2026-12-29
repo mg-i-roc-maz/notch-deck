@@ -1,6 +1,12 @@
+import CryptoKit
 import Foundation
 
 enum ClipKind: String, Codable { case text, image, files }
+
+/// The names of the parts of a content on disk: pasteboard types, and one of ours for the files.
+enum ClipPart {
+    static let text = "public.utf8-plain-text", png = "public.png", files = "files"
+}
 
 /// One thing copied. Its full content is in a file of its own (see ClipStore); here is only what the list shows and searches.
 struct Clip: Codable, Identifiable, Equatable {
@@ -16,6 +22,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var count = 0
     var copied = Date()
     var pinned = false
+
+    static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }
 
 /// What was copied, newest first. The same thing copied twice is one entry; pinned entries are never dropped to make room.
@@ -96,13 +104,20 @@ struct ClipHistory {
 /// The history on disk: a list, and one file per entry with its content by pasteboard type.
 final class ClipStore: @unchecked Sendable {
     private let folder: URL
-    private var list: URL { folder.appendingPathComponent("list.json") }
+    /// Not kept when damaged: its entries come back from their contents, and a cleared history must leave nothing behind.
+    private let list: SavedFile<[Clip]>
+    /// Called on the main queue after each save, with what is wrong, if anything.
+    var onSave: ((FileProblem?) -> Void)?
+    var problem: FileProblem? { queue.sync { list.problem } }
     /// Everything goes through here, so a content is always written before it is read back.
     private let queue = DispatchQueue(label: "it.rocco.notchdeck.clipboard")
 
-    init(folder: URL) { self.folder = folder }
+    init(folder: URL) {
+        self.folder = folder
+        list = SavedFile(folder.appendingPathComponent("list.json"), keepsDamaged: false)
+    }
 
-    /// Reads the list and deletes the contents no entry points to any more.
+    /// Reads the list and deletes the contents no entry points to any more. If the list is damaged they are not deleted: they become entries again.
     func load() -> [Clip] {
         queue.sync {
             let fm = FileManager.default
@@ -112,27 +127,72 @@ final class ClipStore: @unchecked Sendable {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? url.setResourceValues(values)
-            let clips = (try? Data(contentsOf: list)).flatMap { try? JSONDecoder().decode([Clip].self, from: $0) } ?? []
-            let known = Set(clips.map(\.id.uuidString))
-            for file in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where UUID(uuidString: file) != nil && !known.contains(file) {
-                try? fm.removeItem(at: folder.appendingPathComponent(file))
+            let files = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap(UUID.init)
+            switch list.load() {
+            case .found(let clips):
+                let known = Set(clips.map(\.id))
+                for id in files where !known.contains(id) { try? fm.removeItem(at: file(id)) }
+                return clips
+            case .missing where files.isEmpty:
+                return []
+            case .missing, .lost:
+                return rebuilt([], files)
+            case .recovered(let clips):
+                return rebuilt(clips, files)
             }
-            return clips
         }
     }
 
+    /// Adds the contents the list does not know. Pinned, because whether they were is lost with the list and pinned ones are never dropped.
+    private func rebuilt(_ clips: [Clip], _ files: [UUID]) -> [Clip] {
+        let known = Set(clips.map(\.id))
+        let found = files.filter { !known.contains($0) }.compactMap { id -> Clip? in
+            guard let content = read(id) else { return nil }
+            let copied = (try? file(id).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            func clip(_ kind: ClipKind, _ text: String, _ data: Data, _ count: Int) -> Clip {
+                Clip(id: id, kind: kind, text: text, digest: Clip.digest(data), count: count, copied: copied, pinned: true)
+            }
+            if let data = content[ClipPart.files] {
+                let paths = String(decoding: data, as: UTF8.self)
+                return clip(.files, paths, data, paths.split(separator: "\n").count)
+            }
+            if let data = content[ClipPart.text] {
+                let text = String(decoding: data, as: UTF8.self)
+                return clip(.text, String(text.prefix(ClipHistory.textLimit)), data, text.count)
+            }
+            return content[ClipPart.png].map { clip(.image, "", $0, $0.count) }
+        }
+        let all = (clips + found).sorted { $0.copied > $1.copied }
+        if list.save(all) { list.problem = .rebuilt }
+        return all
+    }
+
+    /// The contents dropped are deleted only once the list without them is on disk.
     func save(_ clips: [Clip], adding content: [String: Data]? = nil, for id: UUID? = nil, dropping dropped: [UUID] = []) {
         queue.async { [self] in
+            var failure: FileProblem?
             if let content, let id {
-                try? PropertyListEncoder().encode(content).write(to: file(id), options: .atomic)
+                do { try PropertyListEncoder().encode(content).write(to: file(id), options: .atomic) } catch {
+                    failure = .unsaved(error.localizedDescription)
+                }
             }
-            for id in dropped { try? FileManager.default.removeItem(at: file(id)) }
-            try? JSONEncoder().encode(clips).write(to: list, options: .atomic)
+            if list.save(clips) {
+                for id in dropped { try? FileManager.default.removeItem(at: file(id)) }
+            }
+            let problem = list.problem ?? failure
+            DispatchQueue.main.async { self.onSave?(problem) }
         }
+    }
+
+    /// The user has read it.
+    func dismissProblem() { queue.async { self.list.problem = nil } }
+
+    private func read(_ id: UUID) -> [String: Data]? {
+        (try? Data(contentsOf: file(id))).flatMap { try? PropertyListDecoder().decode([String: Data].self, from: $0) }
     }
 
     func content(_ id: UUID) -> [String: Data]? {
-        queue.sync { (try? Data(contentsOf: file(id))).flatMap { try? PropertyListDecoder().decode([String: Data].self, from: $0) } }
+        queue.sync { read(id) }
     }
 
     private func file(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString) }

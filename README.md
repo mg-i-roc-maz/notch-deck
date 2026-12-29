@@ -51,3 +51,5 @@ macOS will ask for access to Calendar, Reminders, Location, Notifications (if He
 
     xcode-select --install
     bash build.sh
+
+The build runs the tests first and stops if one fails. To run only the tests: `bash test.sh`. They are in `Tests`, one function per file, called from `Tests/main.swift`.

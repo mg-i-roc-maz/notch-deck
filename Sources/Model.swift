@@ -155,17 +155,22 @@ final class Model: ObservableObject {
                 return
             }
         case .note:
-            notes.add(text)
+            guard notes.add(text) else {
+                capture.problem = notes.fileProblem?.text
+                return
+            }
             notes.sync()
         case .jot:
-            notes.jot(text)
+            guard notes.jot(text) else {
+                capture.problem = notes.fileProblem?.text
+                return
+            }
             notes.sync()
         }
         capture.saved()
     }
 
     func saveNote() {
-        notes.add(draft)
-        draft = ""
+        if notes.add(draft) { draft = "" }
     }
 }
