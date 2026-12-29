@@ -57,7 +57,7 @@ jobs:
           if tag=="1" {
             click(mid+344-13,panel().maxY-32-62-14-16-20-10-14); sleep(2); shot("customize"); let e=at(0,0,60,30); click(e.0,e.1); sleep(1); shot("customize-event")
           }
-          if tag=="4" { state("before"); drag(at(1,0,127,36),50); state("50"); shot("p50"); drag(at(2,1,127,36),240); state("system 240"); shot("p240") }
+          if tag=="4" { state("before"); drag(at(1,0,127,36),50); state("50"); shot("p50"); drag(at(2,1,127,36),240); state("system 240"); shot("p240"); move(mid,60); sleep(1); shot("away"); move(mid,700); sleep(5); print("panel closed",panel()) }
           if tag=="3" { state("before"); let h=at(0,0,300,30); move(h.0,h.1); usleep(500000); drag(at(0,0,684,75),-60); state("event -60"); shot("back") }
           if tag=="5" { drag(at(2,0,127,26),130); state("130"); shot("p130") }
           if tag=="2" { let m=at(2,3,60,30); move(m.0,m.1); for _ in 0..<12 { CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:-40,wheel2:0,wheel3:0)!.post(tap:.cghidEventTap); usleep(30000) }; sleep(2); shot("scrolled") }
