@@ -725,7 +725,7 @@ private struct TileCard: View {
                 }
             }
             .overlay(alignment: .trailing) {
-                if !dashboard.editing { EdgeGrip(size: size, visible: active, model: model, pulled: $pulled) { resize($0) } }
+                if !dashboard.editing { EdgeGrip(size: size, chosen: dashboard.size(kind), visible: active, model: model, pulled: $pulled) { resize($0) } }
             }
             .modifier(Wobble(active: dashboard.editing && !selected && !targeted && !reduceMotion, seed: index))
             .scaleEffect(targeted ? 1.03 : 1)

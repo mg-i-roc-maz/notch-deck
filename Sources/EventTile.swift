@@ -61,7 +61,7 @@ struct EventTile: View {
             }
         }
         .overlay(alignment: .trailing) {
-            if !dashboard.editing { EdgeGrip(size: size, visible: active, model: model, pulled: $pulled) { dashboard.resize(nil, $0) } }
+            if !dashboard.editing { EdgeGrip(size: size, chosen: dashboard.size(nil), visible: active, model: model, pulled: $pulled) { dashboard.resize(nil, $0) } }
         }
         .opacity(dashboard.editing && !selected ? 0.7 : 1)
         .onHover { hovering = $0 }
@@ -211,42 +211,76 @@ extension TileSize {
 
 /// The right edge of a tile: pulled, it goes from S to M, L and XL, and back.
 struct EdgeGrip: View {
+    /// What the tile shows now, where the pull starts from.
     let size: TileSize
+    let chosen: TileSize
     let visible: Bool
     let model: Model
     @Binding var pulled: Bool
     let pick: (TileSize) -> Void
-    /// The size the tile had when its edge was taken; it clears itself however the pull ends, cancelled included.
-    @GestureState private var start: TileSize?
+    @State private var start: (shown: TileSize, chosen: TileSize)?
 
     var body: some View {
         Capsule().fill(Color.white).frame(width: 5, height: 24)
             .opacity(visible ? 1 : 0)
             .frame(width: 11, height: 44)
-            .contentShape(Rectangle())
+            .overlay { EdgeHandle(began: began, moved: moved, ended: ended) }
             .modifier(EdgePointer())
-            .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                    .updating($start) { _, start, _ in if start == nil { start = size } }
-                    .onChanged { value in
-                        let way = value.translation.width
-                        let steps = [26.0, 110, 220].filter { abs(way) >= $0 }.count
-                        let step = min(max((start ?? size).step + (way < 0 ? -steps : steps), 0), TileSize.allCases.count - 1)
-                        // Pulled back to where it was taken, it returns as it was.
-                        if steps > 0 || size != start { pick(TileSize.allCases[step]) }
-                    }
-            )
-            .onChange(of: start != nil) { _, on in
-                pulled = on
-                if on { return model.pulling = true }
-                // The pull can end outside the panel: time to come back before it closes.
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    model.pulling = false
-                }
-            }
-            .onDisappear { model.pulling = false }
+            .onDisappear { if start != nil { ended() } }
             .accessibilityHidden(true)
+    }
+
+    private func began() {
+        start = (size, chosen)
+        pulled = true
+        model.pulling = true
+    }
+
+    private func moved(_ way: CGFloat) {
+        guard let start else { return }
+        let steps = [26.0, 110, 220].filter { abs(way) >= $0 }.count
+        // Pulled back to where it was taken, it returns as it was.
+        guard steps > 0 else { return pick(start.chosen) }
+        let step = min(max(start.shown.step + (way < 0 ? -steps : steps), 0), TileSize.allCases.count - 1)
+        pick(TileSize.allCases[step])
+    }
+
+    private func ended() {
+        start = nil
+        pulled = false
+        // The pull can end outside the panel: time to come back before it closes.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            model.pulling = false
+        }
+    }
+}
+
+/// Follows the mouse from the press to the release. The tile changes size and place under the pointer during the pull, and a
+/// SwiftUI drag gets lost when that happens; AppKit keeps sending the events to the view that was pressed.
+private struct EdgeHandle: NSViewRepresentable {
+    let began: () -> Void
+    let moved: (CGFloat) -> Void
+    let ended: () -> Void
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) { (view.began, view.moved, view.ended) = (began, moved, ended) }
+
+    final class Handle: NSView {
+        var began: () -> Void = {}
+        var moved: (CGFloat) -> Void = { _ in }
+        var ended: () -> Void = {}
+        private var from: CGFloat = 0
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        // On the screen, since the view itself moves.
+        override func mouseDown(with event: NSEvent) {
+            from = NSEvent.mouseLocation.x
+            began()
+        }
+        override func mouseDragged(with event: NSEvent) { moved(NSEvent.mouseLocation.x - from) }
+        override func mouseUp(with event: NSEvent) { ended() }
     }
 }
 
