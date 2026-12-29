@@ -305,6 +305,25 @@ final class VPN: ObservableObject {
         }
     }
 
+    private nonisolated static let handedKey = "vpnHandedLogins"
+
+    /// Configurations whose credentials are in Tunnelblick now. On disk, so quitting or a crash during a connection does not leave them there.
+    nonisolated static var handed: [String] {
+        get { UserDefaults.standard.stringArray(forKey: handedKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: handedKey) }
+    }
+
+    /// Removes the credentials handed to Tunnelblick. A name stays in the list until that works, to be tried again when the app quits or starts.
+    nonisolated static func forgetHanded(_ names: [String] = handed, delete: (String) -> Bool = deleteCredentials) {
+        for name in names where delete(name) { handed.removeAll { $0 == name } }
+    }
+
+    nonisolated static func deleteCredentials(_ name: String) -> Bool {
+        runTool("/usr/bin/osascript", ["-e", "on run argv",
+                                       "-e", "tell application \"Tunnelblick\" to delete all credentials for (item 1 of argv)",
+                                       "-e", "end run", name]).status == 0
+    }
+
     /// Hands Tunnelblick a fresh password, connects, then removes the saved credentials.
     private nonisolated static func logIn(_ name: String, _ login: Login) async -> Bool {
         // A code about to expire would be refused by the server.
@@ -323,6 +342,7 @@ final class VPN: ObservableObject {
             end tell
         end run
         """
+        if !handed.contains(name) { handed.append(name) }
         let started = runTool("/usr/bin/osascript", ["-", name, login.username], timeout: 60, input: script).status == 0
         var connected = false
         if started {
@@ -341,9 +361,7 @@ final class VPN: ObservableObject {
                 if state == .off && !answer.denied && Date().timeIntervalSince(start) > 5 { break }
             }
         }
-        _ = runTool("/usr/bin/osascript", ["-e", "on run argv",
-                                           "-e", "tell application \"Tunnelblick\" to delete all credentials for (item 1 of argv)",
-                                           "-e", "end run", name])
+        forgetHanded([name])
         return connected
     }
 

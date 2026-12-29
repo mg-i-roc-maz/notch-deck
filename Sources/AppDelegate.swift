@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
+        // Left by a crash during a VPN connection.
+        Task.detached { VPN.forgetHanded() }
         controller = PanelController(model: model)
         quickAddKey = HotKey(kVK_ANSI_N, id: 1) { [weak self] in self?.controller.toggleCapture() }
         quickAddKey?.enabled = true
@@ -30,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.controller.openFromMenu()
         }
     }
+
+    func applicationWillTerminate(_ notification: Notification) { VPN.forgetHanded() }
 
     /// A menu bar app has no menus of its own, and without these Cmd+V does nothing in text fields.
     private func installEditMenu() {

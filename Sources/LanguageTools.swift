@@ -447,7 +447,7 @@ struct AITool: Sendable {
 
     var name: String { kind == .claude ? "Claude" : "Codex" }
 
-    /// Set once the faster options have failed, so later requests go straight to the plain command.
+    /// Set once Codex has refused the low effort, so later requests go without it. The restrictions always stay.
     nonisolated(unsafe) private static var plain = false
 
     static func find() -> AITool? {
@@ -477,6 +477,7 @@ struct AITool: Sendable {
     }
 
     func ask(_ prompt: String) -> Result<String, AIFailure> {
+        guard kind == .codex else { return run(prompt, fast: true) }
         if !Self.plain {
             let fast = run(prompt, fast: true)
             if case .success = fast { return fast }
@@ -485,61 +486,67 @@ struct AITool: Sendable {
         return run(prompt, fast: false)
     }
 
-    private func run(_ prompt: String, fast: Bool) -> Result<String, AIFailure> {
+    /// The text to translate or correct is often copied from elsewhere, and may be written to give orders:
+    /// no tools, no MCP servers and none of the user's or a project's settings. A version that does not know one of these stops with an error.
+    static func arguments(_ kind: Kind, fast: Bool, answerFile: String, model: String = "haiku") -> [String] {
+        switch kind {
+        case .claude:
+            return ["-p", "--model", model, "--output-format", "text", "--tools", "", "--restricted", "--strict-mcp-config",
+                    "--safe-mode", "--no-session-persistence"]
+        case .codex:
+            // Without code_mode_host the tools Codex still names cannot run.
+            let off = ["shell_tool", "unified_exec", "code_mode_host", "apps", "plugins", "hooks", "multi_agent", "memories",
+                       "browser_use", "computer_use", "image_generation", "view_image"].flatMap { ["--disable", $0] }
+            return ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules"] + off
+                + ["-c", "web_search=\"disabled\"", "-c", "project_doc_max_bytes=0"]
+                + (fast ? ["-c", "model_reasoning_effort=\"low\""] : [])
+                + ["--output-last-message", answerFile, "-"]
+        }
+    }
+
+    /// Claude Code replaces "@file" in a prompt with the content of that file, even without tools: an invisible word joiner after the @ stops it.
+    static func withoutMentions(_ prompt: String) -> String { prompt.replacingOccurrences(of: "@", with: "@\u{2060}") }
+
+    private func run(_ prompt: String, fast: Bool, model: String = "haiku", timeout: TimeInterval? = nil) -> Result<String, AIFailure> {
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = ((path as NSString).deletingLastPathComponent) + ":" + searchPath
         // A neutral folder, so no project's instructions get read in.
         let folder = FileManager.default.temporaryDirectory
         switch kind {
         case .claude:
-            // Without MCP servers Claude Code starts in a fraction of the time.
-            let arguments = ["-p", "--model", "haiku", "--output-format", "text"] + (fast ? ["--strict-mcp-config"] : [])
-            let result = runTool(path, arguments, timeout: 90, input: prompt, environment: environment, directory: folder)
-            let text = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard result.status == 0, !text.isEmpty else { return .failure(failure(text)) }
+            let result = runTool(path, Self.arguments(kind, fast: fast, answerFile: "", model: model), timeout: timeout ?? 90,
+                                 input: Self.withoutMentions(prompt), environment: environment, directory: folder)
+            let text = result.output.replacingOccurrences(of: "\u{2060}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result.status == 0, !text.isEmpty else {
+                let help = runTool(path, ["--help"], environment: environment, directory: folder)
+                let known = help.status != 0 || ["--tools", "--restricted", "--safe-mode"].allSatisfy(help.output.contains)
+                return .failure(known ? failure(text) : outdated)
+            }
             return .success(text)
         case .codex:
             let answerFile = folder.appendingPathComponent("notchdeck-codex-\(UUID().uuidString).txt")
             defer { try? FileManager.default.removeItem(at: answerFile) }
-            let quick = fast ? ["-c", "model_reasoning_effort=\"low\""] : []
-            let result = runTool(path, ["exec", "--skip-git-repo-check", "--sandbox", "read-only"] + quick
-                                 + ["--output-last-message", answerFile.path, "-"],
-                                 timeout: 120, input: prompt, environment: environment, directory: folder)
+            let result = runTool(path, Self.arguments(kind, fast: fast, answerFile: answerFile.path),
+                                 timeout: timeout ?? 120, input: prompt, environment: environment, directory: folder, errors: true)
             let text = ((try? String(contentsOf: answerFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard result.status == 0, !text.isEmpty else { return .failure(failure(result.output)) }
+            guard result.status == 0, !text.isEmpty else {
+                let old = ["unexpected argument", "Unknown feature flag"].contains(where: result.output.contains)
+                return .failure(old ? outdated : failure(result.output))
+            }
             return .success(text)
         }
     }
 
-    /// One answer to a text that holds what other people wrote: with no tools, no settings, plugins or servers of the user's, and nothing kept
-    /// on disk. A version too old for these options is an error, never a less careful run.
-    func prepare(_ prompt: String) -> Result<String, AIFailure> {
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = ((path as NSString).deletingLastPathComponent) + ":" + searchPath
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notchdeck-meeting-\(UUID().uuidString)")
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return .failure(failure("")) }
-        defer { try? FileManager.default.removeItem(at: folder) }
-        switch kind {
-        case .claude:
-            let result = runTool(path, ["-p", "--model", "sonnet", "--output-format", "text", "--tools", "", "--strict-mcp-config",
-                                        "--setting-sources", "", "--no-session-persistence"],
-                                 timeout: 150, input: prompt, environment: environment, directory: folder)
-            let text = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard result.status == 0, !text.isEmpty else { return .failure(failure(text)) }
-            return .success(text)
-        case .codex:
-            let answerFile = folder.appendingPathComponent("answer.txt")
-            let result = runTool(path, ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "features.shell_tool=false",
-                                        "-c", "mcp_servers={}", "-c", "web_search=\"disabled\"", "--output-last-message", answerFile.path, "-"],
-                                 timeout: 180, input: prompt, environment: environment, directory: folder)
-            let text = ((try? String(contentsOf: answerFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard result.status == 0, !text.isEmpty else { return .failure(failure(result.output)) }
-            return .success(text)
-        }
+    private var outdated: AIFailure {
+        AIFailure(message: L("Questa versione di \(name) non può lavorare senza strumenti, quindi non la uso: aggiornala.",
+                             "This version of \(name) cannot run without its tools, so it is not used: update it."))
     }
+
+    /// A longer answer to a text that holds what other people wrote, with the same limits as every other request.
+    func prepare(_ prompt: String) -> Result<String, AIFailure> { run(prompt, fast: false, model: "sonnet", timeout: 180) }
 
     private func failure(_ output: String) -> AIFailure {
-        let detail = output.split(separator: "\n").first.map { ": " + String($0.prefix(120)) } ?? ""
+        let detail = output.split(separator: "\n").last.map { ": " + String($0.prefix(120)) } ?? ""
         return AIFailure(message: L("\(name) non ha risposto\(detail). Prova ad aprirlo nel Terminale e ad accedere.",
                                     "\(name) did not answer\(detail). Try opening it in Terminal and signing in."))
     }
