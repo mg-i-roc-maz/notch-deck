@@ -218,69 +218,59 @@ struct EdgeGrip: View {
     let model: Model
     @Binding var pulled: Bool
     let pick: (TileSize) -> Void
-    @State private var start: (shown: TileSize, chosen: TileSize)?
 
     var body: some View {
         Capsule().fill(Color.white).frame(width: 5, height: 24)
             .opacity(visible ? 1 : 0)
             .frame(width: 11, height: 44)
-            .overlay { EdgeHandle(began: began, moved: moved, ended: ended) }
+            .overlay { EdgeHandle(pressed: pull) }
             .modifier(EdgePointer())
-            .onDisappear { if start != nil { ended() } }
             .accessibilityHidden(true)
     }
 
-    private func began() {
-        start = (size, chosen)
-        pulled = true
+    /// Follows the mouse from the press to the release. The tile changes size and place under the pointer during the pull, and
+    /// its views can be made again: the pull listens to the app's events and keeps what it needs, so it does not depend on them.
+    private func pull() {
+        let (from, shown, chosen, model, pulled, pick) = (NSEvent.mouseLocation.x, size, chosen, model, $pulled, pick)
+        pulled.wrappedValue = true
         model.pulling = true
-    }
-
-    private func moved(_ way: CGFloat) {
-        guard let start else { return }
-        let steps = [26.0, 110, 220].filter { abs(way) >= $0 }.count
-        // Pulled back to where it was taken, it returns as it was.
-        guard steps > 0 else { return pick(start.chosen) }
-        let step = min(max(start.shown.step + (way < 0 ? -steps : steps), 0), TileSize.allCases.count - 1)
-        pick(TileSize.allCases[step])
-    }
-
-    private func ended() {
-        start = nil
-        pulled = false
-        // The pull can end outside the panel: time to come back before it closes.
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            model.pulling = false
+        var monitor: Any?
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { event in
+            if event.type == .leftMouseDragged {
+                let way = NSEvent.mouseLocation.x - from
+                let steps = [26.0, 110, 220].filter { abs(way) >= $0 }.count
+                let step = min(max(shown.step + (way < 0 ? -steps : steps), 0), TileSize.allCases.count - 1)
+                // Pulled back to where it was taken, it returns as it was.
+                pick(steps == 0 ? chosen : TileSize.allCases[step])
+                return event
+            }
+            if let current = monitor { NSEvent.removeMonitor(current) }
+            monitor = nil
+            pulled.wrappedValue = false
+            // The pull can end outside the panel: time to come back before it closes.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                model.pulling = false
+            }
+            return event
         }
     }
 }
 
-/// Follows the mouse from the press to the release. The tile changes size and place under the pointer during the pull, and a
-/// SwiftUI drag gets lost when that happens; AppKit keeps sending the events to the view that was pressed.
+/// Where the edge is pressed: AppKit, so that the press is neither a click on the tile nor a drag of the panel.
 private struct EdgeHandle: NSViewRepresentable {
-    let began: () -> Void
-    let moved: (CGFloat) -> Void
-    let ended: () -> Void
+    let pressed: () -> Void
 
     func makeNSView(context: Context) -> Handle { Handle() }
-    func updateNSView(_ view: Handle, context: Context) { (view.began, view.moved, view.ended) = (began, moved, ended) }
+    func updateNSView(_ view: Handle, context: Context) { view.pressed = pressed }
 
     final class Handle: NSView {
-        var began: () -> Void = {}
-        var moved: (CGFloat) -> Void = { _ in }
-        var ended: () -> Void = {}
-        private var from: CGFloat = 0
-
+        var pressed: () -> Void = {}
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        // On the screen, since the view itself moves.
-        override func mouseDown(with event: NSEvent) {
-            from = NSEvent.mouseLocation.x
-            began()
-        }
-        override func mouseDragged(with event: NSEvent) { moved(NSEvent.mouseLocation.x - from) }
-        override func mouseUp(with event: NSEvent) { ended() }
+        override func mouseDown(with event: NSEvent) { pressed() }
+        override func mouseDragged(with event: NSEvent) {}
+        override func mouseUp(with event: NSEvent) {}
     }
 }
 
