@@ -53,13 +53,13 @@ jobs:
           func at(_ c:CGFloat,_ r:CGFloat,_ dx:CGFloat,_ dy:CGFloat)->(CGFloat,CGFloat){ (x0+c*139.2+dx,y0+r*80+dy) }
           func drag(_ a:(CGFloat,CGFloat),_ dx:CGFloat){ move(a.0,a.1); usleep(300000); let e={(t:CGEventType,x:CGFloat) in CGEvent(mouseEventSource:nil,mouseType:t,mouseCursorPosition:CGPoint(x:x,y:a.1),mouseButton:.left)!.post(tap:.cghidEventTap); usleep(40000)}; e(.leftMouseDown,a.0); for i in 1...20 { e(.leftMouseDragged,a.0+dx*CGFloat(i)/20) }; usleep(700000); e(.leftMouseUp,a.0+dx) }
           func size(_ c:CGFloat,_ r:CGFloat,_ w:CGFloat,_ n:CGFloat){ let m=at(c,r,40,30); move(m.0,m.1); usleep(600000); let b=at(c,r,w*139.2-8-19.5-23*(3-n),19); move(b.0,b.1); usleep(300000); click(b.0,b.1); sleep(1) }
+          func state(_ t:String){ sleep(1); let d=try! JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:NSHomeDirectory()+"/Library/Application Support/NotchDeck/dashboard.json"))) as! [[String:Any]]; print("panel state",t,(d[Int(tag)!-1]["sizes"] as Any),(d[Int(tag)!-1]["eventSize"] as Any)) }
           if tag=="1" {
-            let e=at(0,0,60,30); move(e.0,e.1); sleep(1); shot("event-hover")
-            size(2,0,1,3); print("panel",panel()); shot("weather-xl"); size(0,0,2,1); move(mid,60); sleep(1); shot("event-m"); print("panel",panel())
-            size(0,0,2,0); move(mid,60); sleep(1); shot("event-s")
-            click(mid+344-13,panel().maxY-32-62-14-30-10-13); sleep(2); shot("customize")
+            click(mid+344-13,panel().maxY-32-62-14-16-20-10-14); sleep(2); shot("customize"); let e=at(0,0,60,30); click(e.0,e.1); sleep(1); shot("customize-event")
           }
-          if tag=="4" { let g=at(1,0,127,36); drag(g,240); sleep(1); move(mid,60); sleep(1); shot("pulled"); move(mid,700); sleep(5); print("panel closed",panel()) }
+          if tag=="4" { state("before"); drag(at(1,0,127,36),50); state("50"); shot("p50"); drag(at(2,1,127,36),240); state("system 240"); shot("p240") }
+          if tag=="3" { state("before"); let h=at(0,0,300,30); move(h.0,h.1); usleep(500000); drag(at(0,0,684,75),-60); state("event -60"); shot("back") }
+          if tag=="5" { drag(at(2,0,127,26),130); state("130"); shot("p130") }
           if tag=="2" { let m=at(2,3,60,30); move(m.0,m.1); for _ in 0..<12 { CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:-40,wheel2:0,wheel3:0)!.post(tap:.cghidEventTap); usleep(30000) }; sleep(2); shot("scrolled") }
           S
           swiftc k.swift -o k
