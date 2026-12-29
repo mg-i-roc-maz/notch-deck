@@ -1,36 +1,67 @@
 import AppKit
 import Darwin
 
-/// Pomodoro: keeps counting while the panel is closed.
+/// The focus timer: keeps counting while the panel is closed, and once it ends waits for a choice.
 @MainActor
 final class FocusTimer: ObservableObject {
-    static let length: TimeInterval = 25 * 60
-    @Published private(set) var remaining = FocusTimer.length
-    @Published private(set) var running = false
-    private var end = Date()
+    enum State { case stopped, running, paused, finished }
+    static let choices = [15, 25, 45, 60]
+
+    /// The minutes chosen last.
+    @Published private(set) var minutes: Int
+    @Published private(set) var remaining: TimeInterval
+    @Published private(set) var state = State.stopped
+    private(set) var end = Date()
     private var timer: Timer?
 
+    init() {
+        let saved = UserDefaults.standard.integer(forKey: "focusMinutes")
+        minutes = Self.choices.contains(saved) ? saved : 25
+        remaining = Double(Self.choices.contains(saved) ? saved : 25) * 60
+    }
+
+    var length: TimeInterval { Double(minutes) * 60 }
+    var running: Bool { state == .running }
+    /// How much has gone, 0 to 1.
+    var share: Double { 1 - remaining / length }
+
+    /// Sets the length without starting.
+    func choose(_ minutes: Int) {
+        reset()
+        self.minutes = minutes
+        remaining = length
+        UserDefaults.standard.set(minutes, forKey: "focusMinutes")
+    }
+
+    func start(_ minutes: Int) {
+        choose(minutes)
+        toggle()
+    }
+
+    /// Starts, pauses or goes on.
     func toggle() {
         if running {
             stop()
-        } else {
-            running = true
-            end = Date().addingTimeInterval(remaining)
-            let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.tick() }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
+            state = .paused
+            return
         }
+        if state == .finished { reset() }
+        state = .running
+        end = Date().addingTimeInterval(remaining)
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     func reset() {
         stop()
-        remaining = Self.length
+        state = .stopped
+        remaining = length
     }
 
     private func stop() {
-        running = false
         timer?.invalidate()
         timer = nil
     }
@@ -38,10 +69,10 @@ final class FocusTimer: ObservableObject {
     private func tick() {
         guard running else { return }
         remaining = max(0, end.timeIntervalSinceNow)
-        if remaining == 0 {
-            NSSound(named: "Glass")?.play()
-            reset()
-        }
+        guard remaining == 0 else { return }
+        stop()
+        state = .finished
+        NSSound(named: "Glass")?.play()
     }
 
     var text: String {

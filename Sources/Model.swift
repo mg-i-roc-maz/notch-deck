@@ -46,9 +46,11 @@ final class Model: ObservableObject {
     /// Created at launch so Keep awake comes back after a restart.
     let quickActions = QuickActions()
     let mail = Mail()
+    let shortcuts = Shortcuts()
     lazy var weather = Weather(settings: settings)
     lazy var tasks = Tasks(agenda: agenda, settings: settings)
     lazy var health = Health(settings: settings, agenda: agenda)
+    lazy var preparation = Preparation(agenda: agenda, notes: notes, mail: mail)
     lazy var clipboard = Clipboard(settings: settings)
     lazy var screenTime = ScreenTime(settings: settings)
 
@@ -57,7 +59,8 @@ final class Model: ObservableObject {
     private var profileWatch: AnyCancellable?
 
     init() {
-        _ = health // starts the break and eye timers at launch
+        // Starts the break and eye timers at launch. A focus session keeps the reminders for its end.
+        health.quiet = { [weak self] in self?.focus.running ?? false }
         _ = screenTime
         _ = clipboard // records what is copied from launch
         // Settings changes redraw the panel, which observes the model.
@@ -85,6 +88,8 @@ final class Model: ObservableObject {
         // A new reminder waiting: the notch opens on it, once.
         if settings.isOn(.health), health.takeUnseen() { module = .health }
         settings.syncGlass()
+        // The sheet of a meeting long over does not wait for the next opening.
+        if let item = preparation.item, (item.end ?? .distantPast) < Date().addingTimeInterval(-1800) { preparation.close() }
         updater.dismissMessage()
         refresh()
         timer?.invalidate()
@@ -114,6 +119,7 @@ final class Model: ObservableObject {
             if slots.contains(.nowPlaying) { media.refresh() }
             if slots.contains(.mail) { mail.refresh() }
             if slots.contains(.limits) { limits.refresh() }
+            if slots.contains(.quickActions) { quickActions.refresh() }
             if slots.contains(.dev) {
                 terminals.refresh()
                 hosts.refresh()

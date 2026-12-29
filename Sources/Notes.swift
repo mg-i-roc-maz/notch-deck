@@ -73,11 +73,13 @@ final class Notes: ObservableObject {
     var latest: [String] { all.prefix(2).map(\.title) }
 
     /// A note written from the Today card.
-    func add(_ text: String) {
+    @discardableResult func add(_ text: String) -> UUID? {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return }
-        all.insert(Note(body: line), at: 0)
+        guard !line.isEmpty else { return nil }
+        let note = Note(body: line)
+        all.insert(note, at: 0)
         save()
+        return note.id
     }
 
     /// A line at the end of the "Jottings" note, which is created the first time.
