@@ -17,6 +17,8 @@ struct Outcome: Sendable {
     var problem: String?
     /// Seconds before asking again: longer after a failure that a new request would not solve.
     var wait: TimeInterval = 60
+    /// The sign-in is there but no longer valid.
+    var expired = false
 }
 
 /// Whose limits are shown. Each is off until the user turns it on, because its sign-in has to be read.
@@ -82,7 +84,7 @@ private func problem(_ result: HTTPResult) -> Outcome? {
     Log.failed(.network, "AI limits request failed", "HTTP \(result.status)", detail: result.error ?? "")
     switch result.status {
     case 0: return Outcome(problem: result.error ?? L("Rete assente", "No network"), wait: 120)
-    case 401, 403: return Outcome(problem: L("Accesso scaduto", "Sign-in expired"), wait: 600)
+    case 401, 403: return Outcome(problem: L("Accesso scaduto", "Sign-in expired"), wait: 600, expired: true)
     // Moved or removed: asking every minute will not bring it back.
     case 404, 410: return Outcome(problem: L("Servizio dei limiti cambiato", "The usage service has changed"), wait: changedWait)
     default: return Outcome(problem: L("Errore HTTP", "HTTP error") + " \(result.status)", wait: max(result.retryAfter, 900))
@@ -188,7 +190,7 @@ func fetchClaude() async -> Outcome {
     case .found(let credentials):
         // Turned off while the Keychain was asking.
         if Task.isCancelled { return Outcome() }
-        if let expiry = credentials.expiry, expiry < Date() { return Outcome(problem: L("Accesso scaduto", "Sign-in expired")) }
+        if let expiry = credentials.expiry, expiry < Date() { return Outcome(problem: L("Accesso scaduto", "Sign-in expired"), expired: true) }
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")

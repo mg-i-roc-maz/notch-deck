@@ -67,6 +67,8 @@ final class Health: ObservableObject {
     @Published private(set) var notifications: UNAuthorizationStatus = .notDetermined
     /// Opens the panel on Health, when a notification is clicked.
     var onOpen: (() -> Void)?
+    /// A focus session is running: reminders wait for its end.
+    var quiet: () -> Bool = { false }
     let notifier = NudgeNotifier()
     private let settings: Settings
     private let agenda: Agenda
@@ -132,7 +134,10 @@ final class Health: ObservableObject {
     }
 
     /// The reminder to show outside the panel (menu bar, dot), unless a Focus is on.
-    var signal: Nudge? { settings.isOn(.health) && focus != .on ? pending.first : nil }
+    var signal: Nudge? { focus != .on ? waiting : nil }
+
+    /// The reminder to show in the panel, even with Do Not Disturb on.
+    var waiting: Nudge? { settings.isOn(.health) && !quiet() ? pending.first : nil }
 
     /// The reminder the dot next to the notch shows.
     var dotNudge: Nudge? { settings.nudgeDelivery == .notch && settings.nudgeDot ? signal : nil }
@@ -150,7 +155,15 @@ final class Health: ObservableObject {
     }
 
     func start(_ kind: Activity) {
-        activity = (kind, Date().addingTimeInterval(kind.seconds))
+        let end = Date().addingTimeInterval(kind.seconds)
+        activity = (kind, end)
+        // On time, without waiting for the next tick.
+        DispatchQueue.main.asyncAfter(deadline: .now() + kind.seconds + 0.05) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let activity = self.activity, activity.end == end else { return }
+                self.finish(activity.kind)
+            }
+        }
         kind.answers.forEach(resolve)
     }
 
@@ -245,7 +258,7 @@ final class Health: ObservableObject {
         for nudge in pending where settings.minutes(for: nudge) == 0 { resolve(nudge) }
         // Reminders come only while you are at the Mac, during the workday and outside guided breaks.
         let hour = Calendar.current.component(.hour, from: now)
-        guard idle < 60, activity == nil, hour >= settings.workStart, hour < settings.workEnd else { return }
+        guard idle < 60, activity == nil, !quiet(), hour >= settings.workStart, hour < settings.workEnd else { return }
         let ready = Nudge.allCases.filter { settings.minutes(for: $0) > 0 && !pending.contains($0) && due($0) <= now }
         guard let nudge = ready.min(by: { due($0) < due($1) }) else { return }
         if settings.nudgeQuietInMeetings {

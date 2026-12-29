@@ -488,10 +488,10 @@ struct AITool: Sendable {
 
     /// The text to translate or correct is often copied from elsewhere, and may be written to give orders:
     /// no tools, no MCP servers and none of the user's or a project's settings. A version that does not know one of these stops with an error.
-    static func arguments(_ kind: Kind, fast: Bool, answerFile: String) -> [String] {
+    static func arguments(_ kind: Kind, fast: Bool, answerFile: String, model: String = "haiku") -> [String] {
         switch kind {
         case .claude:
-            return ["-p", "--model", "haiku", "--output-format", "text", "--tools", "", "--restricted", "--strict-mcp-config",
+            return ["-p", "--model", model, "--output-format", "text", "--tools", "", "--restricted", "--strict-mcp-config",
                     "--safe-mode", "--no-session-persistence"]
         case .codex:
             // Without code_mode_host the tools Codex still names cannot run.
@@ -507,14 +507,14 @@ struct AITool: Sendable {
     /// Claude Code replaces "@file" in a prompt with the content of that file, even without tools: an invisible word joiner after the @ stops it.
     static func withoutMentions(_ prompt: String) -> String { prompt.replacingOccurrences(of: "@", with: "@\u{2060}") }
 
-    private func run(_ prompt: String, fast: Bool) -> Result<String, AIFailure> {
+    private func run(_ prompt: String, fast: Bool, model: String = "haiku", timeout: TimeInterval? = nil) -> Result<String, AIFailure> {
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = ((path as NSString).deletingLastPathComponent) + ":" + searchPath
         // A neutral folder, so no project's instructions get read in.
         let folder = FileManager.default.temporaryDirectory
         switch kind {
         case .claude:
-            let result = runTool(path, Self.arguments(kind, fast: fast, answerFile: ""), timeout: 90,
+            let result = runTool(path, Self.arguments(kind, fast: fast, answerFile: "", model: model), timeout: timeout ?? 90,
                                  input: Self.withoutMentions(prompt), environment: environment, directory: folder)
             let text = result.output.replacingOccurrences(of: "\u{2060}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard result.status == 0, !text.isEmpty else {
@@ -527,7 +527,7 @@ struct AITool: Sendable {
             let answerFile = folder.appendingPathComponent("notchdeck-codex-\(UUID().uuidString).txt")
             defer { try? FileManager.default.removeItem(at: answerFile) }
             let result = runTool(path, Self.arguments(kind, fast: fast, answerFile: answerFile.path),
-                                 timeout: 120, input: prompt, environment: environment, directory: folder, errors: true)
+                                 timeout: timeout ?? 120, input: prompt, environment: environment, directory: folder, errors: true)
             let text = ((try? String(contentsOf: answerFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard result.status == 0, !text.isEmpty else {
                 let old = ["unexpected argument", "Unknown feature flag"].contains(where: result.output.contains)
@@ -541,6 +541,9 @@ struct AITool: Sendable {
         AIFailure(message: L("Questa versione di \(name) non può lavorare senza strumenti, quindi non la uso: aggiornala.",
                              "This version of \(name) cannot run without its tools, so it is not used: update it."))
     }
+
+    /// A longer answer to a text that holds what other people wrote, with the same limits as every other request.
+    func prepare(_ prompt: String) -> Result<String, AIFailure> { run(prompt, fast: false, model: "sonnet", timeout: 180) }
 
     private func failure(_ output: String) -> AIFailure {
         let detail = output.split(separator: "\n").last.map { ": " + String($0.prefix(120)) } ?? ""

@@ -40,9 +40,9 @@ func testSavedFiles() {
     let stuck = SavedFile<[Int]>(wall.appendingPathComponent("list.json"))
     precondition(!stuck.save([1]))
     guard case .unsaved? = stuck.problem else { preconditionFailure("unsaved") }
-    precondition(!refusing.add("kept by the caller") && refusing.all.isEmpty && refusing.fileProblem != nil)
+    precondition(refusing.add("kept by the caller") == nil && refusing.all.isEmpty && refusing.fileProblem != nil)
     try! fm.removeItem(at: wall)
-    precondition(refusing.add("now it works") && refusing.fileProblem == nil && refusing.all.count == 1)
+    precondition(refusing.add("now it works") != nil && refusing.fileProblem == nil && refusing.all.count == 1)
 
     // Notes: the old notes.md only when there is no notes.json, never in place of a damaged one.
     let notes = root.appendingPathComponent("notes")

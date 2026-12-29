@@ -26,7 +26,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSLocationUsageDescription</key><string>NotchDeck shows the weather where you are.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>NotchDeck shows the weather where you are.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>NotchDeck saves the files made by the Shelf tools in Downloads.</string>
-  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN, brings your terminal windows to the front and syncs your notes with the Notes app, shows what Music, Spotify or VLC is playing, counts unread mail in Mail and counts and empties the Trash through Finder.</string>
+  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN, brings your terminal windows to the front and syncs your notes with the Notes app, shows what Music, Spotify or VLC is playing, reads the unread mail in Mail and marks it as read, finds the mail exchanged with the people of a meeting when you prepare it, switches the dark theme, and counts and empties the Trash through Finder.</string>
 </dict></plist>
 PLIST
 # A failing test stops here, so nothing is built or released.

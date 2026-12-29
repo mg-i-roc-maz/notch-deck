@@ -30,6 +30,8 @@ final class VPN: ObservableObject {
     @Published var editingLogin: String?
     /// Something typed in that form: the panel stays open until it is saved or cancelled.
     var loginDraft = false
+    /// The one last connected or disconnected from here, shown first in the tile.
+    @Published private(set) var lastUsed = UserDefaults.standard.string(forKey: "vpnLastUsed")
     private var pending: Set<String> = []
     private var loading = false
 
@@ -84,6 +86,12 @@ final class VPN: ObservableObject {
             summary = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count) · OpenVPN \(loose.count)"
             loading = false
         }
+    }
+
+    /// The one that is on or changing first, then the last used, then the others.
+    var byUse: [Connection] {
+        func rank(_ item: Connection) -> Int { item.state != .off ? 0 : item.id == lastUsed ? 1 : 2 }
+        return connections.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
     private func publish(_ found: [Connection]) {
@@ -269,6 +277,11 @@ final class VPN: ObservableObject {
         guard !pending.contains(connection.id), connection.state != .changing || connection.kind != .wgQuick else { return }
         // A connection that is still being made is cancelled by the same button.
         let connect = connection.state == .off
+        // A connection made by hand is known by its process: it will not come back with the same name.
+        if connection.kind != .openVPN {
+            lastUsed = connection.id
+            UserDefaults.standard.set(connection.id, forKey: "vpnLastUsed")
+        }
         problem = nil
         if connection.kind == .wgQuick, let weak = Self.wgWeakness(connection.target) {
             problem = L("wg-quick non eseguito come amministratore: \(weak) si può cambiare senza password. Usa l'app WireGuard",
