@@ -56,8 +56,7 @@ struct EventTile: View {
         }
         .overlay(alignment: .topTrailing) {
             if !dashboard.editing, !short {
-                SizeBar(chosen: dashboard.size(nil), title: L("Prossimo evento", "Next event")) { dashboard.resize(nil, $0) }
-                    .opacity(active ? 1 : 0).allowsHitTesting(active)
+                SizeBar(chosen: dashboard.size(nil), title: L("Prossimo evento", "Next event"), visible: active) { dashboard.resize(nil, $0) }
             }
         }
         .overlay(alignment: .trailing) {
@@ -159,13 +158,43 @@ struct TileSurface: View {
     }
 }
 
-/// The four sizes, in the corner of a tile under the pointer: one click for each.
+/// The icon for the size, in the corner of a tile under the pointer. The four sizes open only from it, by pointing at it or with
+/// a click, and close when the pointer leaves them: crossing the tile does not bring them up.
 struct SizeBar: View {
     let chosen: TileSize
     let title: String
+    /// Whether the pointer is on the tile.
+    let visible: Bool
     let pick: (TileSize) -> Void
+    @State private var open = false
 
     var body: some View {
+        Group {
+            if open { sizes } else { icon }
+        }
+        .padding(6)
+        .contentShape(Rectangle())
+        .onHover { open = $0 }
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .animation(.easeOut(duration: 0.15), value: open)
+        .onChange(of: visible) { _, shown in
+            if !shown { open = false }
+        }
+    }
+
+    private var icon: some View {
+        Button { open = true } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(Color.black.opacity(0.35), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("\(title): " + L("Misura", "Size"))
+    }
+
+    private var sizes: some View {
         HStack(spacing: 0) {
             ForEach(TileSize.allCases, id: \.self) { size in
                 Button { pick(size) } label: {
@@ -182,7 +211,6 @@ struct SizeBar: View {
         }
         .padding(2)
         .background(Color.white, in: Capsule())
-        .padding(6)
     }
 }
 

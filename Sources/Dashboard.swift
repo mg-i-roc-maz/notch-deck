@@ -669,8 +669,8 @@ private struct TileGrid: View {
 }
 
 /// A tile: its name, its value and a round button for its quick action where it has one, over a large faint icon in its colour.
-/// The whole tile opens its section. Under the pointer it shows the four sizes and a grip to pull its edge, and with more room
-/// it tells more.
+/// The whole tile opens its section. Under the pointer it shows the icon that opens the four sizes and a grip to pull its
+/// edge, and with more room it tells more.
 /// In Customize it wobbles, can be dragged to another place, and takes the tiles let go on it.
 private struct TileCard: View {
     let kind: WidgetKind
@@ -721,7 +721,7 @@ private struct TileCard: View {
                 if dashboard.editing {
                     editBadges
                 } else if sizeable {
-                    SizeBar(chosen: dashboard.size(kind), title: kind.title) { resize($0) }.opacity(active ? 1 : 0).allowsHitTesting(active)
+                    SizeBar(chosen: dashboard.size(kind), title: kind.title, visible: active) { resize($0) }
                 }
             }
             .overlay(alignment: .trailing) {
