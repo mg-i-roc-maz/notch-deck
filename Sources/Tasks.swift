@@ -202,6 +202,7 @@ final class Tasks: ObservableObject {
             problem = nil
             agenda.reload()
         } catch {
+            Log.failed(.sync, "Reminder not removed", error)
             problem = error.localizedDescription
             trash.removeAll { $0.id == entry.id }
             persist()
@@ -257,6 +258,7 @@ final class Tasks: ObservableObject {
             agenda.reload()
             return true
         } catch {
+            Log.failed(.sync, "Reminder not saved", error)
             problem = error.localizedDescription
             // Forgets what was refused, or it would go in with the next save.
             store.reset()

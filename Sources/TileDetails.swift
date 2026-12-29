@@ -324,8 +324,9 @@ private struct LimitsDetails: View {
     var body: some View {
         // Across the panel, the weekly limits too.
         let count = size == .extra ? 2 : 1
-        let known = [("Claude", limits.claude.limits), ("Codex", limits.codex.limits)]
-            .flatMap { name, list in list.prefix(count).map { (name: name, limit: $0) } }
+        let known = AIService.allCases.flatMap { service in
+            (limits.outcomes[service]?.limits ?? []).prefix(count).map { (name: service.name, limit: $0) }
+        }
         VStack(spacing: large ? 8 : 6) {
             ForEach(Array(known.enumerated()), id: \.offset) { _, item in
                 Meter(name: item.name + (size == .extra ? " · " + item.limit.name : "") + (large ? reset(item.limit) : ""),

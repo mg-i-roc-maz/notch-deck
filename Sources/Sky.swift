@@ -129,7 +129,7 @@ struct DashboardSky: View {
     let transparency: Double
 
     var body: some View {
-        SkyView(daylight: weather.daylight, glow: dashboard.current.glow ?? .hint, transparency: transparency)
+        SkyView(daylight: weather.light, glow: dashboard.current.glow ?? .hint, transparency: transparency)
     }
 }
 

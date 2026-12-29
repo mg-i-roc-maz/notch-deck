@@ -79,19 +79,32 @@ final class Weather: ObservableObject {
     /// Tells the answer to the last request from a slower one before it.
     private var request = 0
 
-    init(settings: Settings, fetch: @escaping (URL) async -> [String: Any]? = Weather.json) {
+    private let position: Locating
+
+    init(settings: Settings, position: Locating? = nil, fetch: @escaping (URL) async -> [String: Any]? = Weather.json) {
         self.settings = settings
+        self.position = position ?? Position()
         self.fetch = fetch
     }
 
-    private lazy var position = Position { [weak self] in self?.refresh(asking: false) }
+    /// For the dashboard's colours.
+    var light: Daylight { settings.sky == .still ? .still : daylight }
+
+    /// Without the tile the weather only serves the colours: read as Settings says, or not at all.
+    func refreshSky(at time: Date = Date()) {
+        switch settings.sky {
+        case .estimated, .still: position.stop()
+        case .city, .location: refresh(for: settings.sky, at: time)
+        }
+    }
 
     /// A city typed in Settings wins; otherwise the Mac's location, and the time zone's city if location is refused.
-    /// - asking: whether macOS may ask for permission to read the location.
+    /// - sky: only for the colours, from the city or from the location whatever the other says.
     /// Every 15 minutes, or at once when the city changed; sooner after a failure, waiting longer each time.
-    func refresh(asking: Bool = true, at time: Date = Date()) {
-        var city = settings.city.trimmingCharacters(in: .whitespaces)
-        let here = city.isEmpty ? position.current(asking: asking) : nil
+    func refresh(for sky: SkySource? = nil, at time: Date = Date()) {
+        var city = sky == .location ? "" : settings.city.trimmingCharacters(in: .whitespaces)
+        var here: Position.Here?
+        if city.isEmpty, sky != .city { here = position.current() } else { position.stop() }
         if city.isEmpty { city = TimeZone.current.identifier.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "" }
         let key = here?.key ?? city
         guard !key.isEmpty else { now = nil; return }
@@ -117,6 +130,7 @@ final class Weather: ObservableObject {
                 (located, place, problem, updated) = (found.spot, found.spot.name, nil, time)
                 show(found.root)
             case .failure(let failure):
+                Log.failed(.network, "Weather not read")
                 next = time.addingTimeInterval(min(60 * pow(2, Double(failures)), 900))
                 failures += 1
                 problem = failure.text
@@ -204,26 +218,37 @@ final class Weather: ObservableObject {
     }
 }
 
-/// The Mac's approximate location, asked once and then kept up to date by Location Services.
 @MainActor
-final class Position: NSObject, CLLocationManagerDelegate {
+protocol Locating {
+    /// Starts reading the location; nil until one arrives, or for good if access is refused.
+    func current() -> Position.Here?
+    func stop()
+}
+
+/// The Mac's approximate location, asked once and then kept up to date by Location Services while it is needed.
+@MainActor
+final class Position: NSObject, CLLocationManagerDelegate, Locating {
     struct Here { let key: String; let latitude: Double; let longitude: Double; let name: String }
     private let manager = CLLocationManager()
     private var here: Here?
     private var started = false
-    private let changed: () -> Void
 
-    init(changed: @escaping () -> Void) {
-        self.changed = changed
+    override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyKilometer
         manager.distanceFilter = 2000
     }
 
-    /// nil until a location arrives, or for good if access is refused.
-    func current(asking: Bool) -> Here? {
-        if !started, asking || manager.authorizationStatus == .authorizedAlways {
+    func stop() {
+        guard started else { return }
+        started = false
+        here = nil
+        manager.stopUpdatingLocation()
+    }
+
+    func current() -> Here? {
+        if !started {
             started = true
             manager.requestWhenInUseAuthorization()
             manager.startUpdatingLocation()
@@ -239,9 +264,8 @@ final class Position: NSObject, CLLocationManagerDelegate {
             Task { @MainActor in
                 // Rounded to about 1 km, so small moves keep the same reading.
                 let key = String(format: "%.2f,%.2f", point.latitude, point.longitude)
-                guard self.here?.key != key else { return }
+                guard self.started, self.here?.key != key else { return }
                 self.here = Here(key: key, latitude: point.latitude, longitude: point.longitude, name: name)
-                self.changed()
             }
         }
     }

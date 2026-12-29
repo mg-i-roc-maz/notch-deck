@@ -36,6 +36,7 @@ struct HostsPane: View {
     @State private var target = ""
     @State private var failure: String?
     @State private var confirming = false
+    @State private var saving = false
     @FocusState private var focused: Bool
     // State, so they keep the values from when the pane opened: the panel refreshes and makes this view again every two seconds.
     @State private var originalName: String
@@ -74,7 +75,7 @@ struct HostsPane: View {
         edit == .entry ? !names.isEmpty : name != originalName || text != originalText
     }
     private var ready: Bool {
-        guard readable, changed else { return false }
+        guard readable, changed, !saving else { return false }
         switch edit {
         case .entry: return !address.isEmpty
         case .system: return true
@@ -116,7 +117,7 @@ struct HostsPane: View {
             buttons
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .onExitCommand(perform: close)
+        .onExitCommand { if !saving { close() } }
         .onAppear { focused = true }
         .onChange(of: changed) { _, value in hosts.draft = value }
         .onDisappear { hosts.draft = false }
@@ -199,11 +200,13 @@ struct HostsPane: View {
             if let profile {
                 Chip(title: confirming ? L("Conferma eliminazione", "Confirm deletion") : L("Elimina", "Delete"),
                      color: Color.red.opacity(confirming ? 0.6 : 0.35)) {
-                    if confirming { attempt { try hosts.deleteProfile(profile) } } else { confirming = true }
+                    if confirming { attempt { try await hosts.deleteProfile(profile) } } else { confirming = true }
                 }
+                .disabled(saving)
             }
             Spacer(minLength: 0)
-            Chip(title: L("Annulla", "Cancel"), action: close)
+            if saving { ProgressView().controlSize(.small) }
+            Chip(title: L("Annulla", "Cancel"), action: close).disabled(saving)
             Chip(title: edit == .entry ? L("Aggiungi", "Add") : L("Salva", "Save"),
                  color: ready ? color.opacity(0.45) : Color.white.opacity(0.06), action: save)
                 .disabled(!ready)
@@ -225,23 +228,27 @@ struct HostsPane: View {
         guard ready else { return }
         attempt {
             switch edit {
-            case .entry: try hosts.addEntry(address: address, names: names, to: target.isEmpty ? nil : target)
-            case .system: try hosts.saveSystem(text, original: originalText)
-            case .newProfile: try hosts.saveProfile(nil, name: name, content: text)
-            case .profile(let id): try hosts.saveProfile(id, name: name, content: text)
+            case .entry: try await hosts.addEntry(address: address, names: names, to: target.isEmpty ? nil : target)
+            case .system: try await hosts.saveSystem(text, original: originalText)
+            case .newProfile: try await hosts.saveProfile(nil, name: name, content: text)
+            case .profile(let id): try await hosts.saveProfile(id, name: name, content: text)
             }
         }
     }
 
     /// Closes the pane when the change went through; otherwise says why and keeps what was typed.
-    private func attempt(_ work: () throws -> Void) {
-        do {
-            try work()
-            failure = nil
-            close()
-        } catch {
-            failure = error.localizedDescription
-            confirming = false
+    private func attempt(_ work: @escaping @MainActor () async throws -> Void) {
+        saving = true
+        Task { @MainActor in
+            do {
+                try await work()
+                failure = nil
+                close()
+            } catch {
+                failure = error.localizedDescription
+                confirming = false
+            }
+            saving = false
         }
     }
 }

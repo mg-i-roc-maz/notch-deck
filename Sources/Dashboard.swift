@@ -427,7 +427,7 @@ private struct LookPicker: View {
             ForEach(Glow.allCases, id: \.self) { glow in
                 Button { dashboard.current.glow = glow } label: {
                     HStack(spacing: 7) {
-                        SkyView(daylight: weather.daylight, glow: glow)
+                        SkyView(daylight: weather.light, glow: glow)
                             .frame(width: 58, height: 30)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(glow == chosen ? Color.blue : Color.white.opacity(0.2), lineWidth: glow == chosen ? 2 : 1))
@@ -1380,11 +1380,14 @@ private struct WaterTile: View {
 private struct LimitsTile: View {
     @ObservedObject var limits: Limits
     var body: some View {
-        let known = [("Claude", limits.claude.limits.first?.percent), ("Codex", limits.codex.limits.first?.percent)]
-            .compactMap { name, percent in percent.map { (name: name, percent: $0) } }
+        let known = AIService.allCases.compactMap { service in
+            limits.outcomes[service]?.limits.first.map { (name: service.name, percent: $0.percent) }
+        }
         if let top = known.max(by: { $0.percent < $1.percent }) {
             Glance(value: "\(Int(top.percent.rounded()))%", note: top.name, color: top.percent >= 90 ? .red : .white)
                 .help(known.map { "\($0.name) \(Int($0.percent.rounded()))%" }.joined(separator: " · "))
+        } else if limits.outcomes.isEmpty {
+            Small(L("Da attivare in Sviluppo", "Turn on in Develop"))
         } else {
             Glance(value: "–")
         }

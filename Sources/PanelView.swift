@@ -134,7 +134,7 @@ struct PanelView: View {
         case .screenTime: ScreenTimeView(screenTime: model.screenTime)
         case .system: SystemView(system: model.system, disk: model.disk, memory: model.memory)
         case .dev: DevView(terminals: model.terminals, hosts: model.hosts, vpn: model.vpn, limits: model.limits)
-        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard, agenda: model.agenda, health: model.health, mail: model.mail)
+        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard, agenda: model.agenda, health: model.health, mail: model.mail, clipboard: model.clipboard)
         }
     }
 }

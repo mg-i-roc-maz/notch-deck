@@ -253,9 +253,16 @@ final class VPN: ObservableObject {
     }
 
     private nonisolated static func wgTool() -> String? {
-        ["/opt/homebrew/bin/wg-quick", "/usr/local/bin/wg-quick"].first {
-            FileManager.default.isExecutableFile(atPath: $0)
-        }
+        let found = ["/opt/homebrew/bin/wg-quick", "/usr/local/bin/wg-quick"].filter { FileManager.default.isExecutableFile(atPath: $0) }
+        return found.first { changeableWithoutRoot($0) == nil } ?? found.first
+    }
+
+    /// wg-quick runs as root the tools next to it and the commands in the configuration: what can be changed without a password, if anything.
+    private nonisolated static func wgWeakness(_ config: String) -> String? {
+        guard let tool = wgTool() else { return nil }
+        let folder = (tool as NSString).deletingLastPathComponent
+        let helpers = ["wg", "wireguard-go", "bash"].map { "\(folder)/\($0)" }.filter { FileManager.default.fileExists(atPath: $0) }
+        return ([tool, config] + helpers).lazy.compactMap { changeableWithoutRoot($0) }.first
     }
 
     func toggle(_ connection: Connection) {
@@ -263,6 +270,12 @@ final class VPN: ObservableObject {
         // A connection that is still being made is cancelled by the same button.
         let connect = connection.state == .off
         problem = nil
+        if connection.kind == .wgQuick, let weak = Self.wgWeakness(connection.target) {
+            problem = L("wg-quick non eseguito come amministratore: \(weak) si può cambiare senza password. Usa l'app WireGuard",
+                        "wg-quick not run as administrator: \(weak) can be changed without a password. Use the WireGuard app")
+            Log.failed(.permission, "wg-quick refused: not protected")
+            return
+        }
         pending.insert(connection.id)
         let automatic = connect && connection.kind == .tunnelblick && Login.configured.contains(connection.target)
         Task { @MainActor in
@@ -284,6 +297,7 @@ final class VPN: ObservableObject {
                 done = await Task.detached { VPN.run(connection, connect: connect) }.value
             }
             if !done {
+                Log.failed(.process, "VPN change failed", connection.kind.rawValue)
                 problem = L("\(connection.name): operazione non riuscita o annullata",
                             "\(connection.name): failed or cancelled")
             }

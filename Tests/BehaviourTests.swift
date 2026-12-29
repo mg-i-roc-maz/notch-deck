@@ -208,12 +208,12 @@ func testWeather() async {
     let weather = Weather(settings: settings, fetch: service.answer)
     let start = Date()
     func refresh(_ seconds: Double) async {
-        weather.refresh(asking: false, at: start.addingTimeInterval(seconds))
+        weather.refresh(at: start.addingTimeInterval(seconds))
         try? await Task.sleep(for: .milliseconds(30))
     }
 
     settings.city = "Nowhere"
-    for second in stride(from: 0.0, to: 600, by: 2) { weather.refresh(asking: false, at: start.addingTimeInterval(second)); await Task.yield(); await Task.yield() }
+    for second in stride(from: 0.0, to: 600, by: 2) { weather.refresh(at: start.addingTimeInterval(second)); await Task.yield(); await Task.yield() }
     try? await Task.sleep(for: .milliseconds(30))
     precondition((2...5).contains(service.asked.count), "asked \(service.asked.count) times in ten minutes")
     precondition(weather.now == nil && weather.problem != nil)

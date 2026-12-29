@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import SwiftUI
 
 // Claude and Codex usage readers, taken from AI Limits. Credentials are only read, never written.
 
@@ -13,10 +15,28 @@ struct Limit: Identifiable, Sendable {
 struct Outcome: Sendable {
     var limits: [Limit] = []
     var problem: String?
+    /// Seconds before asking again: longer after a failure that a new request would not solve.
+    var wait: TimeInterval = 60
+}
+
+/// Whose limits are shown. Each is off until the user turns it on, because its sign-in has to be read.
+enum AIService: String, CaseIterable {
+    case claude, codex
+    var name: String { self == .claude ? "Claude" : "Codex" }
+    var consent: String {
+        self == .claude
+            ? L("Legge l'accesso di Claude Code dal Portachiavi (o dal suo file) e lo invia solo ad api.anthropic.com",
+                "Reads the Claude Code sign-in from the Keychain (or its file) and sends it only to api.anthropic.com")
+            : L("Legge l'accesso di Codex da auth.json e lo invia solo a chatgpt.com",
+                "Reads the Codex sign-in from auth.json and sends it only to chatgpt.com")
+    }
+
+    func fetch() async -> Outcome { self == .claude ? await fetchClaude() : await fetchCodex() }
 }
 
 let fiveHours: TimeInterval = 5 * 3600
 let sevenDays: TimeInterval = 7 * 24 * 3600
+private let changedWait: TimeInterval = 6 * 3600
 
 struct HTTPResult {
     let status: Int
@@ -26,22 +46,23 @@ struct HTTPResult {
 }
 
 private let session = URLSession(configuration: .ephemeral)
-/// Ignores the system proxy: a proxy auto-config file on an unreachable company server stalls every request for its whole timeout.
 private let direct: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [:]
     return URLSession(configuration: configuration)
 }()
 
-/// Tries a direct connection first, then the system proxy, which networks that block direct traffic need.
+/// Follows the system proxy. Without it first only if Settings asks: a proxy auto-config file on an unreachable server stalls every request.
 func send(_ request: URLRequest) async -> HTTPResult {
-    var quick = request
-    quick.timeoutInterval = 6
-    let first = await send(quick, on: direct)
-    if first.status != 0 { return first }
-    var slow = request
-    slow.timeoutInterval = 15
-    return await send(slow, on: session)
+    if UserDefaults.standard.bool(forKey: Settings.directKey) {
+        var quick = request
+        quick.timeoutInterval = 6
+        let first = await send(quick, on: direct)
+        if first.status != 0 { return first }
+    }
+    var request = request
+    request.timeoutInterval = 15
+    return await send(request, on: session)
 }
 
 private func send(_ request: URLRequest, on session: URLSession) async -> HTTPResult {
@@ -57,11 +78,14 @@ private func send(_ request: URLRequest, on session: URLSession) async -> HTTPRe
 }
 
 private func problem(_ result: HTTPResult) -> Outcome? {
+    if result.status == 200 { return nil }
+    Log.failed(.network, "AI limits request failed", "HTTP \(result.status)", detail: result.error ?? "")
     switch result.status {
-    case 200: return nil
-    case 0: return Outcome(problem: result.error ?? L("Rete assente", "No network"))
-    case 401, 403: return Outcome(problem: L("Accesso scaduto", "Sign-in expired"))
-    default: return Outcome(problem: L("Errore HTTP", "HTTP error") + " \(result.status)")
+    case 0: return Outcome(problem: result.error ?? L("Rete assente", "No network"), wait: 120)
+    case 401, 403: return Outcome(problem: L("Accesso scaduto", "Sign-in expired"), wait: 600)
+    // Moved or removed: asking every minute will not bring it back.
+    case 404, 410: return Outcome(problem: L("Servizio dei limiti cambiato", "The usage service has changed"), wait: changedWait)
+    default: return Outcome(problem: L("Errore HTTP", "HTTP error") + " \(result.status)", wait: max(result.retryAfter, 900))
     }
 }
 
@@ -158,8 +182,12 @@ func fetchClaude() async -> Outcome {
     case .missing:
         return Outcome(problem: L("Non connesso", "Not signed in"))
     case .failure(let text):
-        return Outcome(problem: text)
+        Log.failed(.permission, "Claude Code sign-in not readable")
+        // Each try can bring up the Keychain prompt again.
+        return Outcome(problem: text, wait: 900)
     case .found(let credentials):
+        // Turned off while the Keychain was asking.
+        if Task.isCancelled { return Outcome() }
         if let expiry = credentials.expiry, expiry < Date() { return Outcome(problem: L("Accesso scaduto", "Sign-in expired")) }
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
@@ -168,11 +196,12 @@ func fetchClaude() async -> Outcome {
         let result = await send(request)
         if let failed = problem(result) { return failed }
         guard let root = result.json as? [String: Any] else {
-            return Outcome(problem: L("Risposta non valida", "Invalid response"))
+            return Outcome(problem: L("Risposta non valida", "Invalid response"), wait: changedWait)
         }
         let limits = parseLimits(root)
         if limits.isEmpty {
-            return Outcome(problem: L("Formato dei limiti cambiato", "The usage format has changed"))
+            Log.failed(.network, "AI limits format not recognised", "Claude")
+            return Outcome(problem: L("Formato dei limiti cambiato", "The usage format has changed"), wait: changedWait)
         }
         return Outcome(limits: limits)
     }
@@ -197,11 +226,12 @@ func fetchCodex() async -> Outcome {
     let result = await send(request)
     if let failed = problem(result) { return failed }
     guard let root = result.json as? [String: Any] else {
-        return Outcome(problem: L("Risposta non valida", "Invalid response"))
+        return Outcome(problem: L("Risposta non valida", "Invalid response"), wait: changedWait)
     }
     let limits = parseCodex(root)
     if limits.isEmpty {
-        return Outcome(problem: L("Nessun limite Codex nella risposta", "No Codex limit in the response"))
+        Log.failed(.network, "AI limits format not recognised", "Codex")
+        return Outcome(problem: L("Nessun limite Codex nella risposta", "No Codex limit in the response"), wait: changedWait)
     }
     return Outcome(limits: limits)
 }
@@ -225,19 +255,57 @@ private func parseCodex(_ root: [String: Any]) -> [Limit] {
 
 @MainActor
 final class Limits: ObservableObject {
-    @Published private(set) var claude = Outcome()
-    @Published private(set) var codex = Outcome()
-    private var lastRead = Date.distantPast
-    private var loading = false
+    /// Only the services turned on.
+    @Published private(set) var outcomes: [AIService: Outcome] = [:]
+    let settings: Settings
+    private let fetch: (AIService) async -> Outcome
+    private var tasks: [AIService: Task<Void, Never>] = [:]
+    private var next: [AIService: Date] = [:]
+    private var watch: AnyCancellable?
 
-    func refresh() {
-        guard !loading, Date().timeIntervalSince(lastRead) > 60 else { return }
-        loading = true
-        lastRead = Date()
-        Task { @MainActor in
-            claude = await Task.detached { await fetchClaude() }.value
-            codex = await Task.detached { await fetchCodex() }.value
-            loading = false
+    init(settings: Settings, fetch: @escaping (AIService) async -> Outcome = { await $0.fetch() }) {
+        self.settings = settings
+        self.fetch = fetch
+        watch = settings.$aiServices.sink { [weak self] on in self?.follow(on) }
+    }
+
+    /// Turned off: a request on its way is stopped, and what it said is forgotten.
+    private func follow(_ on: Set<String>) {
+        for service in AIService.allCases {
+            if !on.contains(service.rawValue) {
+                tasks.removeValue(forKey: service)?.cancel()
+                next[service] = nil
+                outcomes[service] = nil
+            } else if outcomes[service] == nil {
+                outcomes[service] = Outcome()
+            }
+        }
+    }
+
+    func refresh(at now: Date = Date()) {
+        for service in outcomes.keys where tasks[service] == nil && now >= next[service] ?? .distantPast {
+            tasks[service] = Task { [weak self, fetch] in
+                let outcome = await fetch(service)
+                guard let self, !Task.isCancelled else { return }
+                outcomes[service] = outcome
+                next[service] = now.addingTimeInterval(outcome.wait)
+                tasks[service] = nil
+            }
+        }
+    }
+}
+
+/// Turns the limits of each service on, saying what is read and where it goes.
+struct AIServiceToggles: View {
+    @ObservedObject var settings: Settings
+    var body: some View {
+        ForEach(AIService.allCases, id: \.self) { service in
+            Toggle(isOn: Binding(get: { settings.aiServices.contains(service.rawValue) }, set: { settings.setAI(service, $0) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L("Limiti di \(service.name)", "\(service.name) limits"))
+                    Text(service.consent).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

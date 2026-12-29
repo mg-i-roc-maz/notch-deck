@@ -199,6 +199,24 @@ final class Settings: ObservableObject {
     /// Choosing an entry also pastes it in the app in front.
     @Published var clipPaste: Bool = stored("clipPaste", false) { didSet { store("clipPaste", clipPaste) } }
     @Published var clipPaused: Bool = stored("clipPaused", false) { didSet { store("clipPaused", clipPaused) } }
+    /// Set by a pause of some minutes: when it ends.
+    @Published var clipPauseEnd: Date? = UserDefaults.standard.object(forKey: "clipPauseEnd") as? Date {
+        didSet { UserDefaults.standard.set(clipPauseEnd, forKey: "clipPauseEnd") }
+    }
+    var clipOff: Bool { clipPaused || clipPauseEnd != nil }
+    func resumeClips() { (clipPaused, clipPauseEnd) = (false, nil) }
+    @Published var clipDays: Int = stored("clipDays", 0) { didSet { store("clipDays", clipDays) } }
+    @Published var clipMegabytes: Int = stored("clipMegabytes", 0) { didSet { store("clipMegabytes", clipMegabytes) } }
+    /// Bundle identifiers.
+    @Published var clipExcluded: [String] = stored("clipExcluded", []) { didSet { store("clipExcluded", clipExcluded) } }
+    /// The AI services whose limits the user asked to see: none until then, for who updates too.
+    @Published private(set) var aiServices = Set(stored("aiServices", [String]())) { didSet { store("aiServices", Array(aiServices)) } }
+    func setAI(_ service: AIService, _ on: Bool) {
+        if on { aiServices.insert(service.rawValue) } else { aiServices.remove(service.rawValue) }
+    }
+    nonisolated static let directKey = "directNetwork"
+    @Published var directNetwork: Bool = stored(directKey, false) { didSet { store(Settings.directKey, directNetwork) } }
+    @Published var sky = SkySource(rawValue: stored("sky", "")) ?? .estimated { didSet { store("sky", sky.rawValue) } }
     @Published var city: String = stored("city", "") { didSet { store("city", city) } }
     @Published var hideWidgetHeaders: Bool = stored("hideWidgetHeaders", false) { didSet { store("hideWidgetHeaders", hideWidgetHeaders) } }
     @Published var workStart: Int = stored("workStart", 9) { didSet { store("workStart", workStart) } }
@@ -224,6 +242,7 @@ struct SettingsView: View {
     @ObservedObject var agenda: Agenda
     @ObservedObject var health: Health
     @ObservedObject var mail: Mail
+    let clipboard: Clipboard
 
     var body: some View {
         ScrollView {
@@ -237,6 +256,14 @@ struct SettingsView: View {
                                 value: $settings.workStart, in: 0...max(0, settings.workEnd - 1))
                         Stepper("", value: $settings.workEnd, in: (settings.workStart + 1)...24).labelsHidden()
                     }
+                    HStack {
+                        Text(L("Colori dell'ora", "Colours of the hour"))
+                        Spacer()
+                        Picker("", selection: $settings.sky) { ForEach(SkySource.allCases, id: \.self) { Text($0.title).tag($0) } }
+                            .labelsHidden().frame(width: 180).accessibilityLabel(L("Colori dell'ora", "Colours of the hour"))
+                    }
+                    Muted(settings.sky.note + (dashboard.current.slots.contains(.weather)
+                        ? L(" Il riquadro Meteo, in questo profilo, contatta comunque Open-Meteo.", " The Weather tile, in this profile, contacts Open-Meteo anyway.") : ""))
                     Toggle(L("Nascondi le intestazioni dei widget", "Hide widget headers"), isOn: $settings.hideWidgetHeaders)
                     Divider()
                     HStack {
@@ -299,9 +326,18 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                ClipboardSettings(settings: settings)
+                ClipboardSettings(settings: settings, clipboard: clipboard)
                 HealthSettings(settings: settings, health: health)
                 CalendarsCard(agenda: agenda)
+                Card(title: L("Limiti AI e rete", "AI limits and network"), icon: "network") {
+                    AIServiceToggles(settings: settings)
+                    Divider()
+                    Toggle(L("Prova prima senza il proxy di sistema", "Try without the system proxy first"), isOn: $settings.directNetwork)
+                    Muted(L("Per meteo e limiti AI, se il proxy dell'azienda li blocca o li rallenta. Su una rete gestita può essere vietato.",
+                            "For the weather and the AI limits, if a company proxy blocks or slows them. A managed network may not allow it."))
+                }
+                .font(.system(size: 12))
+                DiagnosticsCard(settings: settings)
             }
         }
         .toggleStyle(TrailingSwitch())

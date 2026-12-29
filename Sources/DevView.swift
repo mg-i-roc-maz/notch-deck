@@ -135,7 +135,7 @@ struct DevView: View {
             .buttonStyle(.plain)
             .help(L("Modifica o elimina", "Edit or delete"))
             .accessibilityLabel(L("Modifica \(profile.name)", "Edit \(profile.name)"))
-            Toggle("", isOn: Binding(get: { profile.active }, set: { _ in hosts.toggle(profile) }))
+            Toggle("", isOn: Binding(get: { profile.active }, set: { _ in hosts.toggle(profile) })).disabled(hosts.busy)
                 .toggleStyle(.switch).controlSize(.mini).labelsHidden().tint(color)
                 .accessibilityLabel(profile.name)
         }
@@ -280,8 +280,21 @@ private struct AILimits: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            service("Claude", limits.claude)
-            service("Codex", limits.codex)
+            ForEach(AIService.allCases, id: \.self) { item in
+                if let outcome = limits.outcomes[item] {
+                    service(item.name, outcome)
+                } else {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.name).font(.system(size: 11, weight: .semibold))
+                            Text(item.consent).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        SmallButton(title: L("Attiva", "Turn on"), icon: "power", color: Module.dev.color,
+                                    help: L("Mostra i limiti di \(item.name)", "Show the \(item.name) limits")) { limits.settings.setAI(item, true) }
+                    }
+                }
+            }
         }
     }
 

@@ -22,16 +22,22 @@ struct Clip: Codable, Identifiable, Equatable {
     var count = 0
     var copied = Date()
     var pinned = false
+    /// The content on disk. Optional: entries saved before 0.46 do not have it.
+    var bytes: Int?
 
     static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }
 
-/// What was copied, newest first. The same thing copied twice is one entry; pinned entries are never dropped to make room.
+/// What was copied, newest first. The same thing copied twice is one entry.
+/// Pinned entries are outside every limit: they never expire, are never dropped to make room, and do not use up the room of the others.
 struct ClipHistory {
     /// How much of a text the list keeps, to show and search it.
     static let textLimit = 5_000
     private(set) var clips: [Clip] = []
     private(set) var limit: Int
+    /// Days an entry is kept after its last use, and bytes for the contents of all of them; 0 for no limit.
+    private(set) var days = 0
+    private(set) var bytes = 0
 
     init(_ clips: [Clip] = [], limit: Int) {
         self.clips = clips
@@ -50,8 +56,8 @@ struct ClipHistory {
         return dropped + trim()
     }
 
-    mutating func setLimit(_ value: Int) -> [UUID] {
-        limit = value
+    mutating func setLimit(_ value: Int, days: Int = 0, bytes: Int = 0) -> [UUID] {
+        (limit, self.days, self.bytes) = (value, days, bytes)
         return trim()
     }
 
@@ -87,8 +93,16 @@ struct ClipHistory {
         return found.filter(\.pinned) + found.filter { !$0.pinned }
     }
 
-    private mutating func trim() -> [UUID] {
-        let extra = clips.filter { !$0.pinned }.dropFirst(limit).map(\.id)
+    /// Drops what is over a limit, from the oldest.
+    mutating func trim(at now: Date = Date()) -> [UUID] {
+        let oldest = days > 0 ? now.addingTimeInterval(-Double(days) * 86400) : .distantPast
+        var count = 0, size = 0
+        let extra = clips.filter { clip in
+            guard !clip.pinned else { return false }
+            count += 1
+            size += clip.bytes ?? 0
+            return count > limit || clip.copied < oldest || (bytes > 0 && size > bytes)
+        }.map(\.id)
         if !extra.isEmpty { clips.removeAll { extra.contains($0.id) } }
         return extra
     }
@@ -174,6 +188,7 @@ final class ClipStore: @unchecked Sendable {
             if let content, let id {
                 do { try PropertyListEncoder().encode(content).write(to: file(id), options: .atomic) } catch {
                     failure = .unsaved(error.localizedDescription)
+                    Log.failed(.storage, "Clipboard entry not saved", error)
                 }
             }
             if list.save(clips) {
@@ -193,6 +208,10 @@ final class ClipStore: @unchecked Sendable {
 
     func content(_ id: UUID) -> [String: Data]? {
         queue.sync { read(id) }
+    }
+
+    func size(_ id: UUID) -> Int {
+        queue.sync { (try? file(id).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
     }
 
     private func file(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString) }
