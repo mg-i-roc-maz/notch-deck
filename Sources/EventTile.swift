@@ -9,15 +9,21 @@ struct EventTile: View {
     @ObservedObject var settings: Settings
     @ObservedObject var agenda: Agenda
     @ObservedObject var health: Health
+    @ObservedObject var preparation: Preparation
     /// What it has room for, which can be more than the size chosen.
     let size: TileSize
     @State private var hovering = false
     @State private var pulled = false
+    private let ink = Color(red: 0.09, green: 0.27, blue: 0.58)
 
     private struct Act {
         let title: String
         let symbol: String
         var main = false
+        /// The symbol next to the words, for the button that prepares the meeting.
+        var marked = false
+        /// Only the symbol, beside a main button in a medium tile.
+        var round = false
         let run: () -> Void
     }
 
@@ -48,7 +54,7 @@ struct EventTile: View {
         return HStack(spacing: 24) {
             text(face, open: open, short: short)
             if size == .extra, !face.later.isEmpty {
-                MeetingLines(items: face.later, room: settings.hideWidgetHeaders ? 4 : 6).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
+                MeetingLines(items: face.later, room: settings.hideWidgetHeaders ? 4 : 6, prepare: { preparation.open($0) }, prepared: { preparation.prepared($0) }).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
             } else if size == .extra, face.last {
                 Text(L("Nessun altro evento oggi", "Nothing else today")).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -96,9 +102,11 @@ struct EventTile: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if size == .medium {
-                    ForEach(Array(face.acts.prefix(2).enumerated()), id: \.offset) { _, act in pill(act) }
+                    ForEach(Array(face.acts.prefix(2).enumerated()), id: \.offset) { _, act in
+                        if act.round { TileButton(symbol: act.symbol, help: act.title, action: act.run) } else { pill(act) }
+                    }
                 } else if size == .small, let act = face.acts.first(where: \.main) {
-                    TileButton(symbol: act.symbol, help: act.title, action: act.run)
+                    TileButton(symbol: act.symbol, help: act.title, ink: ink, action: act.run)
                 }
             }
             Spacer(minLength: 0)
@@ -124,8 +132,12 @@ struct EventTile: View {
 
     private func pill(_ act: Act) -> some View {
         Button(action: act.run) {
-            Text(act.title).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
-                .foregroundStyle(act.main ? Color(red: 0.09, green: 0.27, blue: 0.58) : .white)
+            HStack(spacing: 5) {
+                if act.marked { Image(systemName: act.symbol).font(.system(size: 11, weight: .bold)) }
+                Text(act.title).lineLimit(1)
+            }
+            .font(.system(size: 12, weight: .semibold)).fixedSize()
+                .foregroundStyle(act.main ? ink : .white)
                 .padding(.horizontal, 13).frame(height: 27)
                 .background(act.main ? Color.white : Color.white.opacity(0.2), in: Capsule())
                 .contentShape(Capsule())
@@ -138,8 +150,8 @@ struct EventTile: View {
         let meetings = agenda.meetings
         let next = meetings.first
         let left = next?.start?.timeIntervalSince(now) ?? .infinity
-        // A meeting about to start comes before a Health reminder, and the reminder before a later one.
-        if left >= 15 * 60, let nudge = health.signal {
+        // A meeting about to start comes before a Health reminder, and the reminder before a later one. With its own tile, Health speaks only there.
+        if left >= 15 * 60, !dashboard.current.slots.contains(.water), let nudge = health.signal {
             return Face(top: L("Salute", "Health"), title: nudge.title, detail: nudge.detail, beat: Module.health.color, acts: [
                 Act(title: L("Fatto", "Done"), symbol: "checkmark", main: true) { health.complete(nudge) },
                 Act(title: L("Dopo", "Later"), symbol: "clock") { health.later(nudge) },
@@ -149,7 +161,7 @@ struct EventTile: View {
             let hours = size == .small ? timeText(start) : "\(timeText(start))–\(next.end.map(timeText) ?? "")"
             return Face(top: left <= 0 ? L("Adesso", "Now") : countdown(to: start).capitalizedFirst, title: next.title,
                         detail: hours + (next.location.isEmpty ? "" : " · \(next.location)"), beat: left < 300 ? .red : nil,
-                        acts: next.link.map { link in [Act(title: L("Entra", "Join"), symbol: "video.fill", main: true) { NSWorkspace.shared.open(link) }] } ?? [],
+                        acts: acts(next, left: left),
                         opens: .calendar, later: Array(meetings.dropFirst()), last: meetings.count == 1)
         }
         if agenda.eventsDenied {
@@ -158,6 +170,21 @@ struct EventTile: View {
         }
         let words = rest(now)
         return Face(top: greeting(now), title: words.title, detail: words.detail, opens: .calendar)
+    }
+
+    /// Preparing the meeting counts until ten minutes before, then joining it.
+    private func acts(_ item: Item, left: TimeInterval) -> [Act] {
+        let done = preparation.prepared(item), late = left <= 600
+        let prepare = Act(title: done ? L("Apri scheda", "Open brief") : L("Prepara", "Prepare"), symbol: done ? "checkmark" : "sparkles",
+                          main: item.link == nil || !late, marked: true, round: size == .medium && item.link != nil) { preparation.open(item) }
+        guard let link = item.link else { return [prepare] }
+        let join = Act(title: L("Entra", "Join"), symbol: "video.fill", main: late) { NSWorkspace.shared.open(link) }
+        if size == .medium, !late {
+            var only = prepare
+            only.round = false
+            return [only]
+        }
+        return late && size.tall ? [join, prepare] : [prepare, join]
     }
 
     /// No more meetings today: a word to unwind, which changes with the day.
@@ -199,11 +226,12 @@ struct TileSurface: View {
     }
 }
 
-/// The icon for the size, in the corner of a tile under the pointer. The four sizes open only from it, by pointing at it or with
+/// The icon for the size, in the corner of a tile under the pointer. The sizes open only from it, by pointing at it or with
 /// a click, and close when the pointer leaves them: crossing the tile does not bring them up.
 struct SizeBar: View {
     let chosen: TileSize
     let title: String
+    var sizes = TileSize.allCases
     /// Whether the pointer is on the tile.
     let visible: Bool
     let pick: (TileSize) -> Void
@@ -211,7 +239,7 @@ struct SizeBar: View {
 
     var body: some View {
         Group {
-            if open { sizes } else { icon }
+            if open { choices } else { icon }
         }
         .padding(6)
         .contentShape(Rectangle())
@@ -235,9 +263,9 @@ struct SizeBar: View {
         .accessibilityLabel("\(title): " + L("Misura", "Size"))
     }
 
-    private var sizes: some View {
+    private var choices: some View {
         HStack(spacing: 0) {
-            ForEach(TileSize.allCases, id: \.self) { size in
+            ForEach(sizes, id: \.self) { size in
                 Button { pick(size) } label: {
                     Text(size.letter).font(.system(size: 11, weight: .bold)).foregroundStyle(size == chosen ? .white : .black)
                         .frame(width: 23, height: 20)
@@ -258,10 +286,11 @@ struct SizeBar: View {
 /// The same sizes in the menu of the right click.
 struct SizeMenu: View {
     let chosen: TileSize
+    var sizes = TileSize.allCases
     let pick: (TileSize) -> Void
     var body: some View {
         Picker(L("Misura", "Size"), selection: Binding(get: { chosen }, set: pick)) {
-            ForEach(TileSize.allCases, id: \.self) { Text("\($0.letter) · \($0.name)").tag($0) }
+            ForEach(sizes, id: \.self) { Text("\($0.letter) · \($0.name)").tag($0) }
         }
         .pickerStyle(.inline)
     }

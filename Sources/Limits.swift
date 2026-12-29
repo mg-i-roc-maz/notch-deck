@@ -13,6 +13,8 @@ struct Limit: Identifiable, Sendable {
 struct Outcome: Sendable {
     var limits: [Limit] = []
     var problem: String?
+    /// The sign-in is there but no longer valid.
+    var expired = false
 }
 
 let fiveHours: TimeInterval = 5 * 3600
@@ -60,7 +62,7 @@ private func problem(_ result: HTTPResult) -> Outcome? {
     switch result.status {
     case 200: return nil
     case 0: return Outcome(problem: result.error ?? L("Rete assente", "No network"))
-    case 401, 403: return Outcome(problem: L("Accesso scaduto", "Sign-in expired"))
+    case 401, 403: return Outcome(problem: L("Accesso scaduto", "Sign-in expired"), expired: true)
     default: return Outcome(problem: L("Errore HTTP", "HTTP error") + " \(result.status)")
     }
 }
@@ -168,7 +170,7 @@ func fetchClaude() async -> Outcome {
     case .failure(let text):
         return Outcome(problem: text)
     case .found(let credentials):
-        if let expiry = credentials.expiry, expiry < Date() { return Outcome(problem: L("Accesso scaduto", "Sign-in expired")) }
+        if let expiry = credentials.expiry, expiry < Date() { return Outcome(problem: L("Accesso scaduto", "Sign-in expired"), expired: true) }
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")

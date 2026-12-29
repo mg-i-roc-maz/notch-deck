@@ -511,6 +511,33 @@ struct AITool: Sendable {
         }
     }
 
+    /// One answer to a text that holds what other people wrote: with no tools, no settings, plugins or servers of the user's, and nothing kept
+    /// on disk. A version too old for these options is an error, never a less careful run.
+    func prepare(_ prompt: String) -> Result<String, AIFailure> {
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = ((path as NSString).deletingLastPathComponent) + ":" + searchPath
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notchdeck-meeting-\(UUID().uuidString)")
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return .failure(failure("")) }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        switch kind {
+        case .claude:
+            let result = runTool(path, ["-p", "--model", "sonnet", "--output-format", "text", "--tools", "", "--strict-mcp-config",
+                                        "--setting-sources", "", "--no-session-persistence"],
+                                 timeout: 150, input: prompt, environment: environment, directory: folder)
+            let text = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result.status == 0, !text.isEmpty else { return .failure(failure(text)) }
+            return .success(text)
+        case .codex:
+            let answerFile = folder.appendingPathComponent("answer.txt")
+            let result = runTool(path, ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "features.shell_tool=false",
+                                        "-c", "mcp_servers={}", "-c", "web_search=\"disabled\"", "--output-last-message", answerFile.path, "-"],
+                                 timeout: 180, input: prompt, environment: environment, directory: folder)
+            let text = ((try? String(contentsOf: answerFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result.status == 0, !text.isEmpty else { return .failure(failure(result.output)) }
+            return .success(text)
+        }
+    }
+
     private func failure(_ output: String) -> AIFailure {
         let detail = output.split(separator: "\n").first.map { ": " + String($0.prefix(120)) } ?? ""
         return AIFailure(message: L("\(name) non ha risposto\(detail). Prova ad aprirlo nel Terminale e ad accedere.",

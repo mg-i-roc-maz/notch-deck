@@ -3,10 +3,12 @@ import PDFKit
 import QuickLookThumbnailing
 import SwiftUI
 
-/// Files dropped on the panel, waiting to be shared or dragged elsewhere. Kept in memory only.
+/// Files dropped on the panel, waiting to be shared or dragged elsewhere. The list is kept across restarts, without the files deleted meanwhile.
 @MainActor
 final class Shelf: NSObject, ObservableObject, NSSharingServiceDelegate, NSSharingServicePickerDelegate {
-    @Published private(set) var files: [URL] = []
+    @Published private(set) var files: [URL] = Shelf.saved() {
+        didSet { UserDefaults.standard.set(files.map(\.path), forKey: "shelfFiles") }
+    }
     @Published var selected: Set<URL> = []
     /// True while a sharing window (AirDrop, Mail…) is on screen, so the panel stays open behind it.
     @Published private(set) var busy = false { didSet { onBusy?(busy) } }
@@ -21,6 +23,12 @@ final class Shelf: NSObject, ObservableObject, NSSharingServiceDelegate, NSShari
     @Published private(set) var working: String?
     /// How the last tool run went, until it is dismissed or another starts.
     @Published var outcome: FileOutcome?
+
+    /// The files of the last run that are still there.
+    private static func saved() -> [URL] {
+        let paths = UserDefaults.standard.stringArray(forKey: "shelfFiles") ?? []
+        return paths.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+    }
 
     /// The selected files, or all of them when nothing is selected.
     var targets: [URL] { selected.isEmpty ? files : files.filter(selected.contains) }
@@ -107,8 +115,9 @@ final class Shelf: NSObject, ObservableObject, NSSharingServiceDelegate, NSShari
         !targets.isEmpty && (NSSharingService(named: name)?.canPerform(withItems: targets) ?? false)
     }
 
-    func share(_ name: NSSharingService.Name) {
-        let items = targets
+    /// - all: every file, whatever is selected in the section.
+    func share(_ name: NSSharingService.Name, all: Bool = false) {
+        let items = all ? files : targets
         guard let service = NSSharingService(named: name), service.canPerform(withItems: items) else { return }
         service.delegate = self
         self.service = service
@@ -125,9 +134,9 @@ final class Shelf: NSObject, ObservableObject, NSSharingServiceDelegate, NSShari
         picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
     }
 
-    func copy() {
+    func copy(all: Bool = false) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(targets as [NSURL])
+        NSPasteboard.general.writeObjects((all ? files : targets) as [NSURL])
     }
 
     func reveal() { NSWorkspace.shared.activateFileViewerSelecting(targets) }
@@ -650,7 +659,7 @@ struct ShelfView: View {
 }
 
 /// A preview of the file as Quick Look draws it, with the page count of a PDF; its icon until then.
-private struct FileThumbnail: View {
+struct FileThumbnail: View {
     let url: URL
     let side: CGFloat
     @State private var preview: NSImage?

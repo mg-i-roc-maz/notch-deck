@@ -10,15 +10,15 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
     /// The tiles offered in Customize.
     static var catalog: [WidgetKind] { allCases.filter { !retired.contains($0) } }
 
-    /// Saved by earlier versions: still read, no longer offered. The calendar is now part of the first tile.
-    static let retired: Set<WidgetKind> = [.events, .quote, .mirror, .launcherWide, .dayProgress, .empty]
+    /// Saved by earlier versions: still read, no longer offered. The calendar is now part of the first tile, the shortcuts of the launcher.
+    static let retired: Set<WidgetKind> = [.events, .shortcuts, .quote, .mirror, .launcherWide, .dayProgress, .empty]
 
     var title: String {
         switch self {
         case .events: return L("Calendario", "Calendar")
         case .reminders: return L("Da fare", "To do")
         case .weather: return L("Meteo", "Weather")
-        case .water: return L("Acqua", "Water")
+        case .water: return L("Salute", "Health")
         case .limits: return L("Limiti AI", "AI limits")
         case .dev: return L("Sviluppo", "Develop")
         case .screenTime: return L("Tempo schermo", "Screen time")
@@ -43,7 +43,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .events: return "calendar"
         case .reminders: return "checklist"
         case .weather: return "cloud.sun"
-        case .water: return "drop.fill"
+        case .water: return "heart.fill"
         case .limits: return "gauge.medium"
         case .dev: return "chevron.left.forwardslash.chevron.right"
         case .screenTime: return "hourglass"
@@ -60,6 +60,15 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .mail: return "envelope.fill"
         case .dayProgress: return "sun.max"
         case .empty: return "square.dashed"
+        }
+    }
+
+    /// The largest size with something more to show.
+    var largest: TileSize {
+        switch self {
+        case .pomodoro: return .medium
+        case .nowPlaying, .shelf, .note, .quickActions: return .large
+        default: return .extra
         }
     }
 
@@ -158,6 +167,11 @@ final class Dashboard: ObservableObject {
     private static func pruned(_ profile: Profile) -> Profile {
         guard profile.slots.contains(where: WidgetKind.retired.contains) else { return profile }
         var copy = profile
+        // The shortcuts are now in the launcher, which takes the place and the size of their tile where there was none.
+        if let index = copy.slots.firstIndex(of: .shortcuts), !copy.slots.contains(.launcher) {
+            copy.slots[index] = .launcher
+            copy.sizes?[WidgetKind.launcher.rawValue] = copy.sizes?[WidgetKind.shortcuts.rawValue]
+        }
         copy.slots.removeAll(where: WidgetKind.retired.contains)
         for kind in WidgetKind.retired { copy.sizes?[kind.rawValue] = nil }
         for kind in defaults where copy.slots.count < minTiles && !copy.slots.contains(kind) { copy.slots.append(kind) }
@@ -266,10 +280,17 @@ final class Dashboard: ObservableObject {
     /// The size chosen for a tile, or for the first one when there is no kind.
     func size(_ kind: WidgetKind?) -> TileSize {
         guard let kind else { return current.eventSize ?? .large }
-        return current.sizes?[kind.rawValue] ?? .small
+        return Self.fit(current.sizes?[kind.rawValue] ?? .small, kind)
     }
 
-    func resize(_ kind: WidgetKind?, _ size: TileSize) {
+    /// No larger than the tile has something to show for.
+    private static func fit(_ size: TileSize, _ kind: WidgetKind) -> TileSize { size.step > kind.largest.step ? kind.largest : size }
+
+    /// The sizes offered for a tile, or for the first one when there is no kind.
+    static func sizes(_ kind: WidgetKind?) -> [TileSize] { TileSize.allCases.filter { $0.step <= (kind?.largest ?? .extra).step } }
+
+    func resize(_ kind: WidgetKind?, _ wanted: TileSize) {
+        let size = kind.map { Self.fit(wanted, $0) } ?? wanted
         guard size != self.size(kind) else { return }
         var profile = current
         if let kind {
@@ -294,7 +315,16 @@ final class Dashboard: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        PanelController.lowered { if panel.runModal() == .OK { current.launcher += panel.urls.map(\.path) } }
+        PanelController.lowered { if panel.runModal() == .OK { current.launcher += panel.urls.map(\.path).filter { !current.launcher.contains($0) } } }
+    }
+
+    /// An icon let go on another takes its place.
+    func moveInLauncher(_ path: String, to other: String) {
+        var apps = current.launcher
+        guard path != other, let from = apps.firstIndex(of: path), let to = apps.firstIndex(of: other) else { return }
+        apps.remove(at: from)
+        apps.insert(path, at: to)
+        current.launcher = apps
     }
 
     func removeFromLauncher(_ path: String) { current.launcher.removeAll { $0 == path } }
@@ -306,16 +336,30 @@ final class Dashboard: ObservableObject {
 }
 
 /// The first module: the day on a line, the mosaic with the next event and the tiles of the current profile, and a few suggestions.
+/// The sheet of a meeting takes their place while it is open.
 struct DashboardView: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
+    @ObservedObject var preparation: Preparation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        Group {
+            if let item = preparation.item {
+                PreparationView(preparation: preparation, tasks: model.tasks, item: item).id(item.id)
+                    .transition(.opacity)
+            } else {
+                day.transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: preparation.item?.id)
+    }
+
+    private var day: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Above the tiles, so the details of an event can open over them.
-            DayTimeline(agenda: model.agenda, settings: settings).zIndex(1)
+            DayTimeline(agenda: model.agenda, settings: settings, preparation: preparation).zIndex(1)
             TileGrid(model: model, dashboard: dashboard, settings: settings)
             HStack(spacing: 6) {
                 if dashboard.editing {
@@ -425,8 +469,10 @@ private struct LookPicker: View {
 private struct DayTimeline: View {
     @ObservedObject var agenda: Agenda
     @ObservedObject var settings: Settings
-    /// The event under the pointer, whose details open below the bar.
+    @ObservedObject var preparation: Preparation
+    /// The event under the pointer, whose details open below the bar and stay while the pointer is on them.
     @State private var hovered: String?
+    @State private var closing: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// An event and its row: events that overlap share the height of the bar, one row each.
@@ -479,9 +525,7 @@ private struct DayTimeline: View {
                         if right - left > 3 {
                             EventChip(item: item, width: max(right - left - 2, 4), height: height, on: hovered == item.id)
                                 .offset(x: left + 1, y: 5 + CGFloat(place.lane) * (height + Self.gap))
-                                .onHover { inside in
-                                    if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
-                                }
+                                .onHover { point(item.id, $0) }
                         }
                     }
                     if nowShown {
@@ -494,10 +538,13 @@ private struct DayTimeline: View {
                     }
                     if let place = placed.first(where: { $0.id == hovered }), let begin = place.item.start {
                         let middle = (x(begin) + x(place.item.end ?? begin)) / 2
-                        EventCard(item: place.item, now: context.date)
+                        EventCard(item: place.item, now: context.date, prepared: preparation.prepared(place.item)) { preparation.open(place.item) }
                             .frame(width: Self.cardWidth)
-                            .offset(x: min(max(middle - Self.cardWidth / 2, 0), max(width - Self.cardWidth, 0)), y: bar + 22)
-                            .allowsHitTesting(false)
+                            // The gap below the bar counts as the card, so the pointer can cross it.
+                            .padding(.top, 22)
+                            .contentShape(Rectangle())
+                            .onHover { point(place.id, $0) }
+                            .offset(x: min(max(middle - Self.cardWidth / 2, 0), max(width - Self.cardWidth, 0)), y: bar)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     }
                 }
@@ -507,6 +554,19 @@ private struct DayTimeline: View {
             .animation(reduceMotion ? nil : .spring(duration: 0.3), value: rows)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L("Giornata: \(items.count) eventi oggi", "Day: \(items.count) events today"))
+        }
+    }
+
+    /// Leaving the event gives the time to reach its card.
+    private func point(_ id: String, _ inside: Bool) {
+        closing?.cancel()
+        if inside {
+            hovered = id
+        } else if hovered == id {
+            closing = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(180))
+                if !Task.isCancelled, hovered == id { hovered = nil }
+            }
         }
     }
 
@@ -567,6 +627,8 @@ private struct EventChip: View {
 private struct EventCard: View {
     let item: Item
     let now: Date
+    let prepared: Bool
+    let prepare: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -591,6 +653,14 @@ private struct EventCard: View {
                 if item.attendees > 0 { row("person.2", L("Invitati", "Invited"), L("\(item.attendees) persone", "\(item.attendees) people")) }
                 if !item.location.isEmpty { row("mappin.and.ellipse", L("Luogo", "Place"), item.location) }
                 if let host = item.link?.host { row("video", L("Video", "Video"), host.replacingOccurrences(of: "www.", with: "")) }
+                if (item.end ?? item.start ?? now) > now || prepared {
+                    HStack(spacing: 8) {
+                        Pill(title: prepared ? L("Apri scheda", "Open brief") : L("Prepara", "Prepare"), symbol: prepared ? "checkmark" : "sparkles",
+                             main: true, ink: WidgetKind.reminders.fillColor, action: prepare)
+                        if let link = item.link, (item.end ?? now) > now { Pill(title: L("Entra", "Join")) { NSWorkspace.shared.open(link) } }
+                    }
+                    .padding(.top, 4)
+                }
             }
             .padding(12)
         }
@@ -658,7 +728,7 @@ private struct TileGrid: View {
     private func mosaic(_ slots: [WidgetKind], _ map: (tiles: [Mosaic.Place], rows: Int), adding: Bool) -> some View {
         ZStack(alignment: .topLeading) {
             Color.clear.frame(height: height(map.rows))
-            put(EventTile(model: model, dashboard: dashboard, settings: settings, agenda: model.agenda, health: model.health, size: map.tiles[0].size), map.tiles[0])
+            put(EventTile(model: model, dashboard: dashboard, settings: settings, agenda: model.agenda, health: model.health, preparation: model.preparation, size: map.tiles[0].size), map.tiles[0])
             ForEach(Array(slots.enumerated()), id: \.element) { index, kind in
                 let place = map.tiles[index + 1]
                 put(TileCard(kind: kind, index: index, size: place.size, model: model, dashboard: dashboard, settings: settings)
@@ -704,11 +774,15 @@ private struct TileCard: View {
     private var sizeable: Bool { named || size.tall }
 
     var body: some View {
-        layout
+        TileBody(kind: kind, size: size, model: model, dashboard: dashboard)
+            .environment(\.tileNamed, named)
+            .environment(\.tileOpen, dashboard.editing ? nil : open)
             .allowsHitTesting(!dashboard.editing)
             .padding(.horizontal, 11).padding(.vertical, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(alignment: .topTrailing) { logo }
+            .background(alignment: .topTrailing) {
+                TileLogo(kind: kind, solid: dashboard.current.solid == true, faint: active && sizeable, size: size, weather: model.weather, media: model.media)
+            }
             .background(TileSurface(fill: dashboard.current.solid == true ? kind.fillColor : nil, lit: active && open != nil))
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay {
@@ -725,7 +799,7 @@ private struct TileCard: View {
                 if dashboard.editing {
                     editBadges
                 } else if sizeable {
-                    SizeBar(chosen: dashboard.size(kind), title: kind.title, visible: active) { resize($0) }
+                    SizeBar(chosen: dashboard.size(kind), title: kind.title, sizes: Dashboard.sizes(kind), visible: active) { resize($0) }
                 }
             }
             .overlay(alignment: .trailing) {
@@ -739,7 +813,10 @@ private struct TileCard: View {
             .modifier(TileDrop(enabled: dashboard.editing, targeted: $targeted) { dashboard.drop($0, at: index) })
             .modifier(TileDrag(enabled: dashboard.editing, payload: "tile:" + kind.rawValue, kind: kind))
             .contextMenu {
-                if !dashboard.editing { SizeMenu(chosen: dashboard.size(kind)) { resize($0) } }
+                if !dashboard.editing {
+                    TileExtras(kind: kind, dashboard: dashboard, focus: model.focus, runner: model.shortcuts)
+                    SizeMenu(chosen: dashboard.size(kind), sizes: Dashboard.sizes(kind)) { resize($0) }
+                }
             }
             .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
             .accessibilityAddTraits(dashboard.editing ? .isButton : [])
@@ -748,90 +825,6 @@ private struct TileCard: View {
                 let step = dashboard.size(kind).step + (way == .increment ? 1 : -1)
                 if TileSize.allCases.indices.contains(step) { resize(TileSize.allCases[step]) }
             }
-    }
-
-    @ViewBuilder private var layout: some View {
-        let spreads = TileDetails.spreads(kind)
-        if size == .extra, !spreads {
-            HStack(spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if named { header(true) }
-                    line(buttons: true)
-                    Spacer(minLength: 0)
-                    if kind == .reminders { TodoField(model: model, tasks: model.tasks) }
-                }
-                .frame(width: 170)
-                // Clear of the large icon.
-                TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
-            }
-        } else if size.tall {
-            VStack(alignment: .leading, spacing: 4) {
-                if named { header(true) }
-                if spreads {
-                    content.frame(maxHeight: .infinity)
-                } else {
-                    // The quick action stays clear of the button in the corner.
-                    line(buttons: kind != .nowPlaying).padding(.trailing, 30)
-                    TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                }
-            }
-        } else if size == .medium, !spreads, !dashboard.editing {
-            HStack(spacing: 10) {
-                column(buttons: false).frame(width: 104)
-                TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Kept free without a quick action too: the button in the corner and the large icon are there.
-                ZStack(alignment: .bottomTrailing) {
-                    Color.clear.frame(width: 26)
-                    if kind == .reminders {
-                        TodoAddButton(model: model)
-                    } else {
-                        TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-        } else {
-            column(buttons: true)
-        }
-    }
-
-    private func column(buttons: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if named {
-                header(true)
-                Spacer(minLength: 0)
-            }
-            line(buttons: buttons).frame(maxHeight: named ? nil : .infinity)
-        }
-    }
-
-    private func line(buttons: Bool) -> some View {
-        HStack(spacing: 5) {
-            // Without the names, a small icon keeps the tile reachable from the keyboard and VoiceOver.
-            if !named { header(false) }
-            content
-            if buttons { TileButtons(kind: kind, model: model, media: model.media, focus: model.focus) }
-        }
-        .frame(minHeight: 24)
-    }
-
-    private var content: some View {
-        TileContent(kind: kind, size: size, model: model, dashboard: dashboard).frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func header(_ named: Bool) -> some View {
-        TileHeader(kind: kind, named: named, open: dashboard.editing ? nil : open)
-    }
-
-    /// The large icon, cut by the corner; it steps back when the button comes over it.
-    private var logo: some View {
-        let solid = dashboard.current.solid == true
-        return Image(systemName: kind.icon).font(.system(size: 40, weight: .medium))
-            .foregroundStyle(solid ? .white : kind.iconColor)
-            .opacity(active && sizeable ? 0.07 : solid ? 0.22 : 0.32)
-            .frame(width: 50, height: 50)
-            .offset(x: 7, y: -7)
-            .accessibilityHidden(true)
     }
 
     private func resize(_ to: TileSize) { dashboard.resize(kind, to) }
@@ -868,103 +861,53 @@ private struct TileCard: View {
     }
 }
 
-/// The name of a tile, or its icon where names are hidden; a button where the tile opens something, so the keyboard reaches it too.
-private struct TileHeader: View {
+/// The large icon, cut by the corner; it steps back when the button comes over it. The weather's follows the sky, and a cover needs none.
+private struct TileLogo: View {
     let kind: WidgetKind
-    let named: Bool
-    let open: (() -> Void)?
-
-    var body: some View {
-        if let open {
-            Button(action: open) { label.contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L("Apri \(kind.title)", "Open \(kind.title)"))
-        } else {
-            label.accessibilityElement(children: .ignore).accessibilityLabel(kind.title)
-        }
-    }
-
-    private var label: some View {
-        HStack(spacing: 5) {
-            if named {
-                Text(kind.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Spacer(minLength: 0)
-            } else {
-                Image(systemName: kind.icon).font(.system(size: 10, weight: .semibold)).foregroundStyle(kind.iconColor).frame(width: 14)
-            }
-        }
-        .frame(height: 15)
-    }
-}
-
-/// The quick action at the end of a tile that has one.
-private struct TileButtons: View {
-    let kind: WidgetKind
-    @ObservedObject var model: Model
+    let solid: Bool
+    let faint: Bool
+    let size: TileSize
+    @ObservedObject var weather: Weather
     @ObservedObject var media: Media
-    @ObservedObject var focus: FocusTimer
-
-    private struct Act {
-        let title: String
-        let symbol: String
-        let run: () -> Void
-    }
-
-    private var quick: Act? {
-        let model = self.model, media = self.media, focus = self.focus
-        switch kind {
-        case .weather: return Act(title: L("Aggiorna", "Refresh"), symbol: "arrow.clockwise") { model.weather.refresh() }
-        case .water: return Act(title: L("Aggiungi", "Add"), symbol: "plus") { model.health.water(1) }
-        case .nowPlaying:
-            guard let track = media.track else { return nil }
-            if track.playing { return Act(title: L("Pausa", "Pause"), symbol: "pause.fill") { media.command(.toggle) } }
-            return Act(title: L("Riproduci", "Play"), symbol: "play.fill") { media.command(.toggle) }
-        case .pomodoro:
-            if focus.running { return Act(title: L("Pausa", "Pause"), symbol: "pause.fill") { focus.toggle() } }
-            return Act(title: L("Avvia", "Start"), symbol: "play.fill") { focus.toggle() }
-        default: return nil
-        }
-    }
 
     var body: some View {
-        if let quick {
-            HStack(spacing: 4) {
-                TileButton(symbol: quick.symbol, help: kind == .water ? L("+1 bicchiere", "+1 glass") : quick.title, action: quick.run)
-                    .contextMenu {
-                        if kind == .water { Button(L("Togli un bicchiere", "Remove a glass")) { model.health.water(-1) } }
-                        if kind == .nowPlaying {
-                            Button(L("Precedente", "Previous")) { media.command(.previous) }
-                            Button(L("Successivo", "Next")) { media.command(.next) }
-                        }
-                    }
-                if kind == .pomodoro, focus.running || focus.remaining < FocusTimer.length {
-                    TileButton(symbol: "arrow.counterclockwise", help: L("Azzera", "Reset")) { focus.reset() }
-                }
-            }
+        if kind != .nowPlaying || size != .medium || media.track == nil {
+            Image(systemName: kind == .weather ? weather.now?.symbol ?? kind.icon : kind.icon).font(.system(size: 40, weight: .medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(solid ? .white : kind.iconColor)
+                .opacity(faint ? 0.07 : solid ? 0.22 : 0.32)
+                .frame(width: 50, height: 50)
+                .offset(x: 7, y: -7)
+                .accessibilityHidden(true)
         }
     }
 }
 
-/// A round button at the end of a tile: lighter under the pointer.
-struct TileButton: View {
-    let symbol: String
-    let help: String
-    var side: CGFloat = 24
-    let action: () -> Void
-    @State private var hovering = false
+/// What a tile has only in the menu of the right click.
+private struct TileExtras: View {
+    let kind: WidgetKind
+    @ObservedObject var dashboard: Dashboard
+    @ObservedObject var focus: FocusTimer
+    @ObservedObject var runner: Shortcuts
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: side * 0.45, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: side, height: side)
-                .background(Color.white.opacity(hovering ? 0.34 : 0.22), in: Circle())
-                .contentShape(Circle())
+        switch kind {
+        case .pomodoro:
+            if focus.state == .stopped {
+                Picker(L("Durata", "Length"), selection: Binding(get: { focus.minutes }, set: { focus.choose($0) })) {
+                    ForEach(FocusTimer.choices, id: \.self) { Text("\($0) min").tag($0) }
+                }
+                .pickerStyle(.inline)
+            } else {
+                Button(L("Azzera", "Reset")) { focus.reset() }
+            }
+            Divider()
+        case .launcher:
+            LauncherMenu(dashboard: dashboard, runner: runner)
+            Divider()
+        default:
+            EmptyView()
         }
-        .buttonStyle(PressStyle())
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
-        .help(help)
-        .accessibilityLabel(help)
     }
 }
 
@@ -1079,7 +1022,7 @@ private struct Catalog: View {
                 Spacer(minLength: 4)
                 if dashboard.selection == .event || dashboard.selectedKind != nil {
                     Picker("", selection: Binding(get: { dashboard.size(dashboard.selectedKind) }, set: { dashboard.resize(dashboard.selectedKind, $0) })) {
-                        ForEach(TileSize.allCases, id: \.self) { Text($0.letter).tag($0) }
+                        ForEach(Dashboard.sizes(dashboard.selectedKind), id: \.self) { Text($0.letter).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .accessibilityLabel(L("Misura", "Size"))
@@ -1205,7 +1148,8 @@ private struct Suggestions: View {
                              action: L("Rivedi", "Review")) { model.module = .todo })
         }
         let sitting = now.timeIntervalSince(health.lastBreak)
-        if settings.isOn(.health), health.activity == nil, sitting >= 3600 {
+        // With its tile, Health speaks only there.
+        if settings.isOn(.health), !model.dashboard.current.slots.contains(.water), health.activity == nil, sitting >= 3600 {
             list.append(Hint(id: "break", color: Module.health.color,
                              text: L("Senza pausa da \(durationText(sitting))", "No break for \(durationText(sitting))"),
                              action: L("Muoviti", "Move")) { health.start(.move) })
@@ -1222,295 +1166,6 @@ private struct Suggestions: View {
                              action: L("Apri", "Open")) { model.module = .shelf })
         }
         return Array(list.prefix(3))
-    }
-}
-
-/// The content of one tile: its value on one line, or its controls, which spread out with more room.
-private struct TileContent: View {
-    let kind: WidgetKind
-    let size: TileSize
-    @ObservedObject var model: Model
-    @ObservedObject var dashboard: Dashboard
-
-    var body: some View {
-        switch kind {
-        case .reminders: TodoTile(agenda: model.agenda)
-        case .weather: WeatherTile(weather: model.weather)
-        case .water: WaterTile(health: model.health, settings: model.settings)
-        case .limits: LimitsTile(limits: model.limits)
-        case .dev: DevTile(vpn: model.vpn, hosts: model.hosts, terminals: model.terminals)
-        case .screenTime: ScreenTimeTile(screenTime: model.screenTime)
-        case .system: SystemTile(system: model.system)
-        case .nowPlaying: MusicTile(media: model.media)
-        case .shelf: ShelfTile(shelf: model.shelf)
-        case .pomodoro: FocusTile(focus: model.focus)
-        case .note: NoteTile(model: model, notes: model.notes, large: size.tall)
-        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard, large: size.tall)
-        case .shortcuts: ShortcutsWidget(dashboard: dashboard, large: size.tall)
-        case .quickActions: QuickActionsWidget(actions: model.quickActions, large: size.tall)
-        case .mail: MailTile(mail: model.mail)
-        case .events, .quote, .mirror, .dayProgress, .empty: Color.clear
-        }
-    }
-}
-
-/// The value of a tile and a short note next to it.
-private struct Glance: View {
-    let value: String
-    var note = ""
-    var color = Color.white
-    var noteColor = Color.white.opacity(0.8)
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().foregroundStyle(color)
-                .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
-            if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(noteColor).lineLimit(1) }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct Small: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(2) }
-}
-
-/// Today's reminders, the overdue ones included and pointed out, or that there are none left.
-private struct TodoTile: View {
-    @ObservedObject var agenda: Agenda
-    var body: some View {
-        let today = agenda.reminders.filter { !$0.done && $0.forToday }
-        let overdue = today.filter(\.overdue).count
-        if agenda.remindersDenied {
-            Small(L("Promemoria non accessibili", "No access to Reminders"))
-        } else if today.isEmpty {
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark").font(.system(size: 15, weight: .bold))
-                Text(L("Tutto fatto", "All done")).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
-        } else if overdue > 0 {
-            Glance(value: "\(today.count)", note: L(overdue == 1 ? "1 scaduto" : "\(overdue) scaduti", "\(overdue) overdue"), noteColor: overdueColor)
-        } else {
-            Glance(value: "\(today.count)", note: L("oggi", "today"))
-        }
-    }
-}
-
-/// Unread mail of the profile's account.
-private struct MailTile: View {
-    @ObservedObject var mail: Mail
-    var body: some View {
-        if let unread = mail.unread {
-            Glance(value: "\(unread)", note: L("non lette", "unread"))
-        } else if !mail.running {
-            Small(L("Mail è chiusa", "Mail is closed"))
-        } else if mail.reading {
-            Small(L("Lettura…", "Reading…"))
-        } else {
-            Small(L("Non letto: controlla Impostazioni", "Not read: check Settings"))
-        }
-    }
-}
-
-private struct WeatherTile: View {
-    @ObservedObject var weather: Weather
-    var body: some View {
-        if let now = weather.now {
-            HStack(spacing: 5) {
-                Glance(value: "\(Int(now.temperature.rounded()))°").fixedSize()
-                // The words where they fit, or else the symbol.
-                ViewThatFits(in: .horizontal) {
-                    Text(now.text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).fixedSize()
-                    Image(systemName: now.symbol).symbolRenderingMode(.multicolor).font(.system(size: 14))
-                        .accessibilityLabel(now.text)
-                }
-            }
-            .help("\(now.text) · ↑ \(Int(now.high.rounded()))° ↓ \(Int(now.low.rounded()))° · \(weather.place)")
-        } else {
-            Small(weather.problem ?? L("Caricamento…", "Loading…"))
-        }
-    }
-}
-
-private struct WaterTile: View {
-    @ObservedObject var health: Health
-    @ObservedObject var settings: Settings
-    var body: some View { Glance(value: "\(health.today.water)/\(max(settings.waterGoal, 1))") }
-}
-
-/// The limit closest to its end, Claude's or Codex's.
-private struct LimitsTile: View {
-    @ObservedObject var limits: Limits
-    var body: some View {
-        let known = [("Claude", limits.claude.limits.first?.percent), ("Codex", limits.codex.limits.first?.percent)]
-            .compactMap { name, percent in percent.map { (name: name, percent: $0) } }
-        if let top = known.max(by: { $0.percent < $1.percent }) {
-            Glance(value: "\(Int(top.percent.rounded()))%", note: top.name, color: top.percent >= 90 ? .red : .white)
-                .help(known.map { "\($0.name) \(Int($0.percent.rounded()))%" }.joined(separator: " · "))
-        } else {
-            Glance(value: "–")
-        }
-    }
-}
-
-/// How many VPNs, hosts profiles and commands are on.
-private struct DevTile: View {
-    @ObservedObject var vpn: VPN
-    @ObservedObject var hosts: Hosts
-    @ObservedObject var terminals: Terminals
-    var body: some View {
-        let networks = vpn.connections.filter { $0.state != .off }.map(\.name)
-        let profiles = hosts.profiles.filter(\.active).map { "Hosts: \($0.name)" }
-        let commands = terminals.sessions.filter(\.busy).map(\.command)
-        let names: [String] = networks + profiles + commands
-        Glance(value: "\(names.count)", note: L(names.count == 1 ? "attivo" : "attivi", "active"))
-            .help(names.isEmpty ? L("Nessuna VPN, profilo o comando attivo", "No VPN, profile or command running") : names.joined(separator: "\n"))
-    }
-}
-
-private struct ScreenTimeTile: View {
-    @ObservedObject var screenTime: ScreenTime
-    var body: some View {
-        let minutes = Int(screenTime.total / 60)
-        Glance(value: minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)′")
-    }
-}
-
-private struct SystemTile: View {
-    @ObservedObject var system: SystemStats
-    var body: some View {
-        Glance(value: "\(Int(system.cpu))%", note: "CPU")
-            .help("RAM \(Int(system.ram))% · " + L("Disco", "Disk") + " \(Int(system.disk))%")
-    }
-}
-
-private struct MusicTile: View {
-    @ObservedObject var media: Media
-    var body: some View {
-        if let track = media.track {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Text(track.artist).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-            }
-            .help("\(track.title) · \(track.artist)")
-        } else {
-            Small(L("Niente in riproduzione", "Nothing playing"))
-        }
-    }
-}
-
-private struct ShelfTile: View {
-    @ObservedObject var shelf: Shelf
-    var body: some View { Glance(value: "\(shelf.files.count)", note: L("file", shelf.files.count == 1 ? "file" : "files")) }
-}
-
-private struct FocusTile: View {
-    @ObservedObject var focus: FocusTimer
-    var body: some View { Glance(value: focus.text) }
-}
-
-private struct NoteTile: View {
-    @ObservedObject var model: Model
-    @ObservedObject var notes: Notes
-    let large: Bool
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            TextField(L("Scrivi e Invio", "Type, Return"), text: $model.draft)
-                .textFieldStyle(.plain).font(.system(size: 11))
-                .padding(.horizontal, 7).frame(height: 24)
-                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
-                .onSubmit { model.saveNote() }
-                // Clear of the button in the corner.
-                .padding(.top, large ? 6 : 0)
-            if large {
-                ForEach(notes.all.sorted { $0.updated > $1.updated }.prefix(3)) { note in
-                    Text(note.title).font(.system(size: 12)).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-        }
-    }
-}
-
-private struct LauncherWidget: View {
-    @ObservedObject var dashboard: Dashboard
-    let large: Bool
-    var body: some View {
-        // More apps than fit scroll; the button to add one stays in sight.
-        HStack(alignment: .bottom, spacing: 4) {
-            if large {
-                ScrollView(showsIndicators: false) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: 8)], alignment: .leading, spacing: 8) { apps(36) }
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 4) { apps(24) } }
-            }
-            Button { dashboard.addToLauncher() } label: {
-                Image(systemName: "plus").frame(width: 24, height: 24).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(.plain)
-            .help(L("Aggiungi app, cartelle o documenti", "Add apps, folders or documents"))
-            .accessibilityLabel(L("Aggiungi al lanciatore", "Add to launcher"))
-        }
-    }
-
-    private func apps(_ side: CGFloat) -> some View {
-        ForEach(dashboard.current.launcher, id: \.self) { path in
-            Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: side, height: side)
-            }
-            .buttonStyle(.plain)
-            .help(FileManager.default.displayName(atPath: path))
-            .accessibilityLabel(FileManager.default.displayName(atPath: path))
-            .contextMenu {
-                Button(L("Togli dal lanciatore", "Remove from launcher")) { dashboard.removeFromLauncher(path) }
-            }
-        }
-    }
-}
-
-private struct ShortcutsWidget: View {
-    @ObservedObject var dashboard: Dashboard
-    let large: Bool
-    @State private var available: [String] = []
-    var body: some View {
-        let chosen = dashboard.current.shortcuts
-        HStack(alignment: .bottom, spacing: 4) {
-            if large {
-                ScrollView(showsIndicators: false) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 6)], alignment: .leading, spacing: 6) { names }
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 4) { names } }
-            }
-            Menu {
-                if available.isEmpty { Text(L("Nessun comando rapido", "No shortcuts")) }
-                ForEach(available.filter { !chosen.contains($0) }, id: \.self) { name in
-                    Button(name) { dashboard.current.shortcuts.append(name) }
-                }
-            } label: { Image(systemName: "plus") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel(L("Aggiungi comando rapido", "Add shortcut"))
-        }
-        .task {
-            available = await Task.detached {
-                runTool("/usr/bin/shortcuts", ["list"]).output.split(separator: "\n").map(String.init).sorted()
-            }.value
-        }
-    }
-
-    private var names: some View {
-        ForEach(dashboard.current.shortcuts, id: \.self) { name in
-            Button { Task.detached { _ = runTool("/usr/bin/shortcuts", ["run", name], timeout: 120) } } label: {
-                Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                    .padding(.horizontal, 8).frame(height: 24)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(.plain)
-            .contextMenu { Button(L("Togli", "Remove")) { dashboard.current.shortcuts.removeAll { $0 == name } } }
-        }
     }
 }
 

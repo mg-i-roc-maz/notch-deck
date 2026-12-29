@@ -100,17 +100,35 @@ final class Agenda: ObservableObject {
     }
 
     func events(from start: Date, days: Int) -> [Item] {
-        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
-              let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { return [] }
-        let visible = store.calendars(for: .event).filter {
-            !hiddenCalendars.contains($0.calendarIdentifier) && (account == nil || $0.source?.title == account)
-        }
+        guard let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { return [] }
+        let visible = visibleCalendars
         // An empty list means "every calendar" to EventKit.
         guard !visible.isEmpty else { return [] }
         return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: visible))
             .filter { $0.status != .canceled }
             .sorted { $0.startDate < $1.startDate }
             .map(Agenda.item)
+    }
+
+    /// The event behind an item: of those that repeat, the one on that day.
+    func event(_ item: Item) -> EKEvent? {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess, let start = item.start else { return nil }
+        let day = store.predicateForEvents(withStart: start.addingTimeInterval(-60), end: (item.end ?? start).addingTimeInterval(60), calendars: nil)
+        return store.events(matching: day).first { $0.calendarItemIdentifier == item.itemID && $0.startDate == start }
+    }
+
+    /// The events already over, from the calendars shown.
+    func pastEvents(from start: Date, to end: Date) -> [EKEvent] {
+        let visible = visibleCalendars
+        guard !visible.isEmpty, start < end else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: visible)).filter { $0.status != .canceled && $0.endDate <= end }
+    }
+
+    private var visibleCalendars: [EKCalendar] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
+        return store.calendars(for: .event).filter {
+            !hiddenCalendars.contains($0.calendarIdentifier) && (account == nil || $0.source?.title == account)
+        }
     }
 
     private func access(_ type: EKEntityType, ask: Bool) -> Bool {

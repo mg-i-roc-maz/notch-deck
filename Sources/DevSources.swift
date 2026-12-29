@@ -201,6 +201,13 @@ final class Hosts: ObservableObject {
     @Published var editing: HostsEdit?
     /// Something typed in the editor: the panel stays open until it is saved or cancelled.
     var draft = false
+    /// The profile last turned on or off from here, shown first in the tile.
+    @Published private(set) var lastUsed = UserDefaults.standard.string(forKey: "hostsLastUsed")
+
+    var byUse: [HostProfile] {
+        func rank(_ item: HostProfile) -> Int { item.active ? 0 : item.id == lastUsed ? 1 : 2 }
+        return profiles.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
     private let helper = Privileged()
     private let store = supportFolder.appendingPathComponent("HostsSwap/profiles.json")
     private static let appID = "local.hostsswap"
@@ -223,6 +230,8 @@ final class Hosts: ObservableObject {
     }
 
     func toggle(_ profile: HostProfile) {
+        lastUsed = profile.id
+        UserDefaults.standard.set(profile.id, forKey: "hostsLastUsed")
         problem = nil
         refresh()
         do {

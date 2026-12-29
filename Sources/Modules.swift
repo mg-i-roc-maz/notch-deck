@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 import EventKit
 
@@ -237,6 +238,7 @@ struct SettingsView: View {
                                 value: $settings.workStart, in: 0...max(0, settings.workEnd - 1))
                         Stepper("", value: $settings.workEnd, in: (settings.workStart + 1)...24).labelsHidden()
                     }
+                    LoginToggle()
                     Toggle(L("Nascondi le intestazioni dei widget", "Hide widget headers"), isOn: $settings.hideWidgetHeaders)
                     Divider()
                     HStack {
@@ -442,6 +444,28 @@ enum Windows {
 }
 
 /// Small round icon button used in module headers.
+/// Whether macOS opens NotchDeck at login; the same choice is in the menu of the menu bar icon.
+private struct LoginToggle: View {
+    @State private var on = SMAppService.mainApp.status == .enabled
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Toggle(L("Apri all'accesso", "Open at login"), isOn: Binding(get: { on }, set: { wanted in
+                do {
+                    if wanted { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                    problem = nil
+                } catch {
+                    problem = error.localizedDescription
+                }
+                on = SMAppService.mainApp.status == .enabled
+            }))
+            if let problem { Text(problem).font(.system(size: 11)).foregroundStyle(.orange) }
+        }
+        .onAppear { on = SMAppService.mainApp.status == .enabled }
+    }
+}
+
 struct IconButton: View {
     let symbol: String
     let help: String
