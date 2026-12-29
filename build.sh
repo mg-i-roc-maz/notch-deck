@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.43"
+VERSION="0.44"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -50,8 +50,10 @@ rm build/totp-test build/main.swift
 cat > build/main.swift <<'SWIFT'
 import Foundation
 var sizes: [[TileSize]] = [[]]
-for _ in 1...7 {
-    sizes = sizes.flatMap { list in TileSize.allCases.map { list + [$0] } }
+for count in 1...9 {
+    // Every combination up to seven tiles; then, up to a full dashboard, many made at random.
+    if count <= 7 { sizes = sizes.flatMap { list in TileSize.allCases.map { list + [$0] } } }
+    else { sizes = (0..<20_000).map { _ in (0..<Int.random(in: 8...16)).map { _ in TileSize.allCases.randomElement()! } } }
     for list in sizes {
         let map = Mosaic.places(list)
         var cells = Set<Int>(), covered = 0
