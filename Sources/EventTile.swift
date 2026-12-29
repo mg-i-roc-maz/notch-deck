@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The first tile: a Health reminder waiting, the next meeting or the day. Large until another size is chosen.
+/// The first tile, Today: a Health reminder waiting or the next meeting, then the ones after it. Once they are over, a word to unwind.
+/// Large until another size is chosen.
 struct EventTile: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
@@ -27,6 +28,10 @@ struct EventTile: View {
         var beat: Color?
         var acts: [Act] = []
         var opens: Module?
+        /// The meetings after the one shown.
+        var later: [Item] = []
+        /// The meeting shown is the last of the day.
+        var last = false
     }
 
     var body: some View {
@@ -42,8 +47,11 @@ struct EventTile: View {
         let selected = dashboard.editing && dashboard.selection == .event
         return HStack(spacing: 24) {
             text(face, open: open, short: short)
-            if size == .extra {
-                TileDetails(kind: .events, size: size, model: model, later: face.opens == .calendar).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
+            if size == .extra, !face.later.isEmpty {
+                MeetingLines(items: face.later, room: settings.hideWidgetHeaders ? 4 : 6).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
+            } else if size == .extra, face.last {
+                Text(L("Nessun altro evento oggi", "Nothing else today")).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 11).padding(.vertical, 10)
@@ -56,7 +64,7 @@ struct EventTile: View {
         }
         .overlay(alignment: .topTrailing) {
             if !dashboard.editing, !short {
-                SizeBar(chosen: dashboard.size(nil), title: L("Prossimo evento", "Next event"), visible: active) { dashboard.resize(nil, $0) }
+                SizeBar(chosen: dashboard.size(nil), title: L("Oggi", "Today"), visible: active) { dashboard.resize(nil, $0) }
             }
         }
         .overlay(alignment: .trailing) {
@@ -67,11 +75,12 @@ struct EventTile: View {
         .animation(.easeOut(duration: 0.15), value: active)
         .contextMenu { if !dashboard.editing { SizeMenu(chosen: dashboard.size(nil)) { dashboard.resize(nil, $0) } } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("Prossimo evento", "Next event"))
+        .accessibilityLabel(L("Oggi", "Today"))
     }
 
     private func text(_ face: Face, open: Module?, short: Bool) -> some View {
-        VStack(alignment: .leading, spacing: size.tall ? 3 : 1) {
+        let room = lines(face)
+        return VStack(alignment: .leading, spacing: size.tall ? 3 : 1) {
             if !short {
                 HStack(spacing: 5) {
                     if let beat = face.beat { NowDot(color: beat, size: 6) }
@@ -80,7 +89,8 @@ struct EventTile: View {
             }
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: size.tall ? 3 : 1) {
-                    Text(face.title).font(.system(size: size.tall ? 20 : 14, weight: .semibold)).lineLimit(size.tall ? 2 : 1)
+                    Text(face.title).font(.system(size: size.tall ? 20 : 14, weight: .semibold)).lineLimit(size.tall && !settings.hideWidgetHeaders && (size == .extra || face.later.isEmpty) ? 2 : 1)
+                        .minimumScaleFactor(size == .small ? 0.85 : 1)
                     Text(short ? face.top + " · " + face.detail : face.detail).font(.system(size: size.tall ? 12 : 11))
                         .foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                 }
@@ -92,16 +102,24 @@ struct EventTile: View {
                 }
             }
             Spacer(minLength: 0)
-            if size.tall {
+            if room > 0 { MeetingLines(items: face.later, room: room) }
+            if size.tall, !face.acts.isEmpty {
+                let left = size == .large ? face.later.count - room : 0
                 HStack(spacing: 8) {
                     ForEach(Array(face.acts.enumerated()), id: \.offset) { _, act in pill(act) }
-                    if face.opens == .calendar, open != nil {
-                        pill(Act(title: L("Agenda", "Agenda"), symbol: "calendar") { model.module = .calendar })
-                    }
+                    if left > 0 { Text(MeetingLines.more(left)).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
                 }
+                .padding(.top, room > 0 ? 4 : 0)
             }
         }
-        .frame(maxWidth: size == .extra ? 260 : .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: size == .extra && (!face.later.isEmpty || face.last) ? 260 : .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// How many lines of later meetings a large tile has room for, above its buttons if it has them.
+    private func lines(_ face: Face) -> Int {
+        guard size == .large, !face.later.isEmpty else { return 0 }
+        if settings.hideWidgetHeaders { return face.acts.isEmpty ? 1 : 0 }
+        return face.acts.isEmpty ? 3 : 1
     }
 
     private func pill(_ act: Act) -> some View {
@@ -117,25 +135,48 @@ struct EventTile: View {
     }
 
     private func face(_ now: Date) -> Face {
-        let next = agenda.meetings.first
+        let meetings = agenda.meetings
+        let next = meetings.first
         let left = next?.start?.timeIntervalSince(now) ?? .infinity
         // A meeting about to start comes before a Health reminder, and the reminder before a later one.
         if left >= 15 * 60, let nudge = health.signal {
             return Face(top: L("Salute", "Health"), title: nudge.title, detail: nudge.detail, beat: Module.health.color, acts: [
                 Act(title: L("Fatto", "Done"), symbol: "checkmark", main: true) { health.complete(nudge) },
                 Act(title: L("Dopo", "Later"), symbol: "clock") { health.later(nudge) },
-            ], opens: .health)
+            ], opens: .health, later: meetings)
         }
         if let next, let start = next.start {
             let hours = size == .small ? timeText(start) : "\(timeText(start))–\(next.end.map(timeText) ?? "")"
             return Face(top: left <= 0 ? L("Adesso", "Now") : countdown(to: start).capitalizedFirst, title: next.title,
                         detail: hours + (next.location.isEmpty ? "" : " · \(next.location)"), beat: left < 300 ? .red : nil,
                         acts: next.link.map { link in [Act(title: L("Entra", "Join"), symbol: "video.fill", main: true) { NSWorkspace.shared.open(link) }] } ?? [],
-                        opens: .calendar)
+                        opens: .calendar, later: Array(meetings.dropFirst()), last: meetings.count == 1)
         }
-        return Face(top: greeting(now), title: now.formatted(size == .small ? .dateTime.weekday(.abbreviated).day().month(.abbreviated)
-                                                               : .dateTime.weekday(.wide).day().month(.wide)).capitalizedFirst,
-                    detail: L("Nessun altro evento oggi", "Nothing else today"), opens: .calendar)
+        if agenda.eventsDenied {
+            return Face(top: greeting(now), title: L("Calendario non accessibile", "No access to Calendar"),
+                        detail: L("Consenti l'accesso per vedere le riunioni", "Allow it to see your meetings"), opens: .calendar)
+        }
+        let words = rest(now)
+        return Face(top: greeting(now), title: words.title, detail: words.detail, opens: .calendar)
+    }
+
+    /// No more meetings today: a word to unwind, which changes with the day.
+    private func rest(_ now: Date) -> (title: String, detail: String) {
+        let calendar = Calendar.current
+        let small = size == .small
+        if calendar.component(.hour, from: now) >= 18 {
+            let words = [
+                (L("Goditi la serata", "Enjoy your evening"), L("Per oggi hai finito, rilassati", "You're done for today, relax")),
+                (L("Stacca la spina", "Time to unplug"), L("Niente più riunioni per oggi", "No more meetings today")),
+                (L("Buon riposo", "Have a good rest"), L("Per oggi hai finito", "You're done for today")),
+            ]
+            let word = words[(calendar.ordinality(of: .day, in: .year, for: now) ?? 0) % words.count]
+            return (word.0, small ? L("Per oggi hai finito", "Done for today") : word.1)
+        }
+        let had = agenda.events.contains { !$0.allDay && $0.start.map(calendar.isDateInToday) == true }
+        if small { return (had ? L("Riunioni finite", "No more meetings") : L("Nessuna riunione", "No meetings"), L("La giornata è tua", "The day is yours")) }
+        return had ? (L("Nessun'altra riunione", "No more meetings"), L("Il resto della giornata è tuo", "The rest of the day is yours"))
+            : (L("Nessuna riunione oggi", "No meetings today"), L("La giornata è tutta tua", "The day is all yours"))
     }
 
     private func greeting(_ now: Date) -> String {

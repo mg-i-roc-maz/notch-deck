@@ -4,12 +4,14 @@ import SwiftUI
 enum WidgetKind: String, Codable, CaseIterable, Identifiable {
     case events, reminders, weather, water, limits, dev, screenTime, system, nowPlaying, shelf, pomodoro, note,
          launcher, shortcuts, quickActions, quote, mirror, mail,
-         // Saved by earlier versions, which had four fixed slots: still read, no longer offered.
          launcherWide, dayProgress, empty
     var id: String { rawValue }
 
     /// The tiles offered in Customize.
-    static var catalog: [WidgetKind] { allCases.filter { ![.launcherWide, .dayProgress, .empty].contains($0) } }
+    static var catalog: [WidgetKind] { allCases.filter { !retired.contains($0) } }
+
+    /// Saved by earlier versions: still read, no longer offered. The calendar is now part of the first tile.
+    static let retired: Set<WidgetKind> = [.events, .quote, .mirror, .launcherWide, .dayProgress, .empty]
 
     var title: String {
         switch self {
@@ -92,7 +94,7 @@ struct Profile: Codable, Identifiable {
     var calendarAccount: String?
     /// The Mail account the Mail tile reads; nil reads every inbox.
     var mailAccount: String?
-    /// The tiles that are not small, by name; and the next event, large until changed.
+    /// The tiles that are not small, by name; and the first tile, large until changed.
     var sizes: [String: TileSize]?
     var eventSize: TileSize?
     /// Saved by 0.40, where one tile at a time could be bigger: still read, then moved to the sizes.
@@ -111,7 +113,7 @@ final class Dashboard: ObservableObject {
     static let minTiles = 3
     static let maxTiles = 8
     /// The first five are a new profile's tiles; the rest fill an old profile up to five.
-    static let defaults: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .events, .nowPlaying]
+    static let defaults: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .system, .nowPlaying]
 
     /// What Customize is changing: a tile, or the place of a new one.
     enum Selection: Equatable { case tile(Int), add, event }
@@ -127,12 +129,12 @@ final class Dashboard: ObservableObject {
         let saved = try? JSONDecoder().decode([Profile].self, from: Data(contentsOf: file))
         var loaded = saved ?? [
             Profile(name: L("Lavoro", "Work"), slots: [.weather, .reminders, .water, .limits, .dev], auto: true, from: 9, to: 18),
-            Profile(name: L("Personale", "Personal"), slots: [.weather, .nowPlaying, .events, .water, .launcher]),
+            Profile(name: L("Personale", "Personal"), slots: [.weather, .nowPlaying, .reminders, .water, .launcher]),
         ]
         // Profiles from the four-slot dashboard become five tiles or more, once.
         let migrate = saved != nil && !UserDefaults.standard.bool(forKey: "dashboardTiles")
         if migrate { loaded = loaded.map(Self.migrated) }
-        loaded = loaded.map(Self.sized)
+        loaded = loaded.map(Self.pruned).map(Self.sized)
         UserDefaults.standard.set(true, forKey: "dashboardTiles")
         profiles = loaded
         currentID = UserDefaults.standard.string(forKey: "dashboardProfile").flatMap(UUID.init) ?? profiles[0].id
@@ -149,6 +151,16 @@ final class Dashboard: ObservableObject {
         }
         for kind in defaults where slots.count < 5 && !slots.contains(kind) { slots.append(kind) }
         copy.slots = Array(slots.prefix(maxTiles))
+        return copy
+    }
+
+    /// Without the tiles that are no longer offered; the usual ones fill in if fewer than three are left.
+    private static func pruned(_ profile: Profile) -> Profile {
+        guard profile.slots.contains(where: WidgetKind.retired.contains) else { return profile }
+        var copy = profile
+        copy.slots.removeAll(where: WidgetKind.retired.contains)
+        for kind in WidgetKind.retired { copy.sizes?[kind.rawValue] = nil }
+        for kind in defaults where copy.slots.count < minTiles && !copy.slots.contains(kind) { copy.slots.append(kind) }
         return copy
     }
 
@@ -251,7 +263,7 @@ final class Dashboard: ObservableObject {
         return true
     }
 
-    /// The size chosen for a tile, or for the next event when there is no kind.
+    /// The size chosen for a tile, or for the first one when there is no kind.
     func size(_ kind: WidgetKind?) -> TileSize {
         guard let kind else { return current.eventSize ?? .large }
         return current.sizes?[kind.rawValue] ?? .small
@@ -619,8 +631,6 @@ private struct TileGrid: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
-    /// The camera shows in its tile, and runs, only once the tile is clicked.
-    @State private var mirror = false
     private static let gap: CGFloat = 8
     private static let cell = (PanelController.width - 32 - gap * CGFloat(Mosaic.columns - 1)) / CGFloat(Mosaic.columns)
 
@@ -651,7 +661,7 @@ private struct TileGrid: View {
             put(EventTile(model: model, dashboard: dashboard, settings: settings, agenda: model.agenda, health: model.health, size: map.tiles[0].size), map.tiles[0])
             ForEach(Array(slots.enumerated()), id: \.element) { index, kind in
                 let place = map.tiles[index + 1]
-                put(TileCard(kind: kind, index: index, size: place.size, model: model, dashboard: dashboard, settings: settings, mirror: $mirror)
+                put(TileCard(kind: kind, index: index, size: place.size, model: model, dashboard: dashboard, settings: settings)
                     .arrive(index), place)
             }
             if adding, let place = map.tiles.last { put(AddTile(dashboard: dashboard), place) }
@@ -680,20 +690,14 @@ private struct TileCard: View {
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
-    @Binding var mirror: Bool
     @State private var hovering = false
     @State private var targeted = false
     @State private var pulled = false
-    /// The size the camera's tile goes back to.
-    @State private var before = TileSize.small
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selected: Bool { dashboard.editing && dashboard.selection == .tile(index) }
     private var opens: Module? { kind.module.flatMap { settings.isOn($0) ? $0 : nil } }
-    private var open: (() -> Void)? {
-        if kind == .mirror { return toggleMirror }
-        return openAction(kind, opens: opens, model: model)
-    }
+    private var open: (() -> Void)? { openAction(kind, opens: opens, model: model) }
     private var named: Bool { !settings.hideWidgetHeaders }
     private var active: Bool { (hovering || pulled) && !dashboard.editing }
     /// A short tile has no room for the sizes: its edge and its menu are enough.
@@ -754,6 +758,7 @@ private struct TileCard: View {
                     if named { header(true) }
                     line(buttons: true)
                     Spacer(minLength: 0)
+                    if kind == .reminders { TodoField(model: model, tasks: model.tasks) }
                 }
                 .frame(width: 170)
                 // Clear of the large icon.
@@ -777,7 +782,11 @@ private struct TileCard: View {
                 // Kept free without a quick action too: the button in the corner and the large icon are there.
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear.frame(width: 26)
-                    TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
+                    if kind == .reminders {
+                        TodoAddButton(model: model)
+                    } else {
+                        TileButtons(kind: kind, model: model, media: model.media, focus: model.focus)
+                    }
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -807,7 +816,7 @@ private struct TileCard: View {
     }
 
     private var content: some View {
-        TileContent(kind: kind, size: size, mirror: mirror, model: model, dashboard: dashboard).frame(maxWidth: .infinity, alignment: .leading)
+        TileContent(kind: kind, size: size, model: model, dashboard: dashboard).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func header(_ named: Bool) -> some View {
@@ -819,26 +828,13 @@ private struct TileCard: View {
         let solid = dashboard.current.solid == true
         return Image(systemName: kind.icon).font(.system(size: 40, weight: .medium))
             .foregroundStyle(solid ? .white : kind.iconColor)
-            .opacity((active && sizeable) || (kind == .mirror && mirror) ? 0.07 : solid ? 0.22 : 0.32)
+            .opacity(active && sizeable ? 0.07 : solid ? 0.22 : 0.32)
             .frame(width: 50, height: 50)
             .offset(x: 7, y: -7)
             .accessibilityHidden(true)
     }
 
-    private func resize(_ to: TileSize) {
-        if kind == .mirror, !to.tall { mirror = false }
-        dashboard.resize(kind, to)
-    }
-
-    private func toggleMirror() {
-        mirror.toggle()
-        if mirror {
-            before = dashboard.size(.mirror)
-            if !before.tall { dashboard.resize(.mirror, .large) }
-        } else {
-            dashboard.resize(.mirror, before)
-        }
-    }
+    private func resize(_ to: TileSize) { dashboard.resize(kind, to) }
 
     /// In Customize: the grip to drag the tile, and the button that takes it away.
     private var editBadges: some View {
@@ -1233,13 +1229,11 @@ private struct Suggestions: View {
 private struct TileContent: View {
     let kind: WidgetKind
     let size: TileSize
-    let mirror: Bool
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
 
     var body: some View {
         switch kind {
-        case .events: EventsTile(agenda: model.agenda)
         case .reminders: TodoTile(agenda: model.agenda)
         case .weather: WeatherTile(weather: model.weather)
         case .water: WaterTile(health: model.health, settings: model.settings)
@@ -1254,15 +1248,8 @@ private struct TileContent: View {
         case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard, large: size.tall)
         case .shortcuts: ShortcutsWidget(dashboard: dashboard, large: size.tall)
         case .quickActions: QuickActionsWidget(actions: model.quickActions, large: size.tall)
-        case .quote: QuoteWidget(size: size)
-        case .mirror:
-            if mirror, size.tall {
-                MirrorView().clipShape(RoundedRectangle(cornerRadius: 10))
-            } else {
-                Small(L("Clic per aprire", "Click to open"))
-            }
         case .mail: MailTile(mail: model.mail)
-        case .dayProgress, .empty: Color.clear
+        case .events, .quote, .mirror, .dayProgress, .empty: Color.clear
         }
     }
 }
@@ -1289,20 +1276,22 @@ private struct Small: View {
     var body: some View { Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(2) }
 }
 
-private struct EventsTile: View {
-    @ObservedObject var agenda: Agenda
-    var body: some View { Glance(value: "\(agenda.meetings.count)", note: L("oggi", "today")) }
-}
-
-/// Today's reminders, the overdue ones included and pointed out.
+/// Today's reminders, the overdue ones included and pointed out, or that there are none left.
 private struct TodoTile: View {
     @ObservedObject var agenda: Agenda
     var body: some View {
-        let open = agenda.reminders.filter { !$0.done }
-        let overdue = open.filter(\.overdue).count
-        let today = open.filter { item in item.overdue || item.start.map(Calendar.current.isDateInToday) ?? false }
-        if overdue > 0 {
-            Glance(value: "\(today.count)", note: L(overdue == 1 ? "1 scaduto" : "\(overdue) scaduti", "\(overdue) overdue"), noteColor: RGB(0xffc07a).color)
+        let today = agenda.reminders.filter { !$0.done && $0.forToday }
+        let overdue = today.filter(\.overdue).count
+        if agenda.remindersDenied {
+            Small(L("Promemoria non accessibili", "No access to Reminders"))
+        } else if today.isEmpty {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark").font(.system(size: 15, weight: .bold))
+                Text(L("Tutto fatto", "All done")).font(.system(size: 11)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        } else if overdue > 0 {
+            Glance(value: "\(today.count)", note: L(overdue == 1 ? "1 scaduto" : "\(overdue) scaduti", "\(overdue) overdue"), noteColor: overdueColor)
         } else {
             Glance(value: "\(today.count)", note: L("oggi", "today"))
         }
@@ -1524,29 +1513,6 @@ private struct ShortcutsWidget: View {
         }
     }
 }
-
-private struct QuoteWidget: View {
-    let size: TileSize
-    private static let quotes = [
-        (L("Non è che abbiamo poco tempo, è che ne perdiamo molto.", "It is not that we have a short time to live, but that we waste a lot of it."), "Seneca"),
-        (L("La felicità della tua vita dipende dalla qualità dei tuoi pensieri.", "The happiness of your life depends upon the quality of your thoughts."), "Marco Aurelio"),
-        (L("Chi ha un perché per vivere può sopportare quasi ogni come.", "He who has a why to live can bear almost any how."), "Nietzsche"),
-        (L("Fatti non foste a viver come bruti, ma per seguir virtute e canoscenza.", "You were not made to live like brutes, but to follow virtue and knowledge."), "Dante"),
-        (L("La semplicità è la suprema sofisticazione.", "Simplicity is the ultimate sophistication."), "Leonardo"),
-        (L("Il modo migliore per predire il futuro è inventarlo.", "The best way to predict the future is to invent it."), "Alan Kay"),
-        (L("Prima falla funzionare, poi falla bene, poi falla veloce.", "Make it work, make it right, make it fast."), "Kent Beck"),
-    ]
-    var body: some View {
-        let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
-        let quote = Self.quotes[day % Self.quotes.count]
-        VStack(alignment: .leading, spacing: 6) {
-            Text("“\(quote.0)”").font(.system(size: size.tall ? 15 : 11, weight: .medium)).italic().lineLimit(size.tall ? 4 : 2)
-            if size.tall { Text(quote.1).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8)) }
-        }
-        .help("“\(quote.0)” — \(quote.1)")
-    }
-}
-
 
 /// A starburst of rays that slowly turns and breathes.
 struct ClaudeMark: View {

@@ -138,7 +138,7 @@ extension WidgetKind {
     private var colors: (icon: UInt32, fill: UInt32) {
         switch self {
         case .events: return (0xff9d95, 0xb03a34)
-        case .reminders: return (0xffc07a, 0xb8500a)
+        case .reminders: return (0x9ec2ff, 0x1f5fc4)
         case .weather: return (0x9ed0ff, 0x2874c9)
         case .water: return (0x7fe3f2, 0x0a7690)
         case .limits: return (0xd3b5ff, 0x7546c4)

@@ -11,13 +11,19 @@ final class Model: ObservableObject {
         }
     }
     @Published var draft = ""
+    /// What is being written in the To do tile; nil while its field is closed.
+    @Published var todoDraft: String?
     @Published var dropTargeted = false
     /// Drives the spring out of the notch: false while collapsed, true once open.
     @Published var shown = false
     /// While the edge of a tile is pulled, which can take the pointer out of the panel.
     var pulling = false
-    var draftInProgress: Bool { !draft.isEmpty }
-    /// Keeps the panel open while a note, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
+    var draftInProgress: Bool { !draft.isEmpty || writingTodo }
+    /// Only while its field can be on screen: a small tile, or another section, has none.
+    private var writingTodo: Bool {
+        !(todoDraft ?? "").isEmpty && current == .today && dashboard.current.slots.contains(.reminders) && dashboard.size(.reminders) != .small
+    }
+    /// Keeps the panel open while a note or a task, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
     var keepOpen: Bool { draftInProgress || pulling || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || (capture.open && !capture.text.isEmpty) }
 
     let settings = Settings()
@@ -91,6 +97,7 @@ final class Model: ObservableObject {
         timer?.invalidate()
         timer = nil
         clipboard.reset()
+        if todoDraft?.isEmpty == true { todoDraft = nil }
         notes.save()
         if current == .notes { notes.sync() }
     }
