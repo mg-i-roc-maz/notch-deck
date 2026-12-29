@@ -1,58 +1,6 @@
 import CoreLocation
 import Foundation
 
-struct Conditions {
-    let temperature: Double
-    let high: Double
-    let low: Double
-    let humidity: Int
-    let wind: Double
-    let code: Int
-    let isDay: Bool
-    /// The next hours, one by one, and when the sun sets, in the city's own time.
-    var hours: [Hour] = []
-    var sunset = ""
-    var tomorrow: (high: Double, low: Double)?
-
-    struct Hour: Identifiable {
-        let id: Double
-        let name: String
-        let temperature: Double
-        let symbol: String
-    }
-
-    var symbol: String { Self.symbol(code, isDay: isDay) }
-
-    static func symbol(_ code: Int, isDay: Bool) -> String {
-        switch code {
-        case 0: return isDay ? "sun.max.fill" : "moon.stars.fill"
-        case 1, 2: return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
-        case 3: return "cloud.fill"
-        case 45, 48: return "cloud.fog.fill"
-        case 51...57: return "cloud.drizzle.fill"
-        case 61...67: return "cloud.rain.fill"
-        case 71...77, 85, 86: return "cloud.snow.fill"
-        case 80...82: return "cloud.heavyrain.fill"
-        case 95...99: return "cloud.bolt.rain.fill"
-        default: return "cloud.fill"
-        }
-    }
-
-    var text: String {
-        switch code {
-        case 0: return L("Sereno", "Clear sky")
-        case 1, 2: return L("Poco nuvoloso", "Partly cloudy")
-        case 3: return L("Coperto", "Overcast")
-        case 45, 48: return L("Nebbia", "Fog")
-        case 51...57: return L("Pioviggine", "Drizzle")
-        case 61...67, 80...82: return L("Pioggia", "Rain")
-        case 71...77, 85, 86: return L("Neve", "Snow")
-        case 95...99: return L("Temporale", "Thunderstorm")
-        default: return ""
-        }
-    }
-}
-
 /// Current weather, sunrise and sunset from Open-Meteo, which needs no API key. Only the city, or the place, leaves the Mac.
 @MainActor
 final class Weather: ObservableObject {
@@ -112,8 +60,8 @@ final class Weather: ObservableObject {
         forecast.queryItems = [
             .init(name: "latitude", value: "\(located.latitude)"), .init(name: "longitude", value: "\(located.longitude)"),
             .init(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day"),
-            .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset"),
-            .init(name: "hourly", value: "temperature_2m,weather_code,is_day"), .init(name: "timeformat", value: "unixtime"),
+            .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset,weather_code"),
+            .init(name: "hourly", value: "temperature_2m,weather_code,is_day,precipitation_probability"), .init(name: "timeformat", value: "unixtime"),
             .init(name: "timezone", value: "auto"), .init(name: "forecast_days", value: "2"),
         ]
         guard let root = await json(forecast.url!), let current = root["current"] as? [String: Any],
@@ -123,6 +71,7 @@ final class Weather: ObservableObject {
         }
         func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
         func numbers(_ value: Any?) -> [Double] { (value as? [Any])?.map(number) ?? [] }
+        let codes = numbers(daily["weather_code"])
         let highs = numbers(daily["temperature_2m_max"]), lows = numbers(daily["temperature_2m_min"])
         let shift = (root["utc_offset_seconds"] as? NSNumber)?.doubleValue ?? 0
         let sunset = numbers(daily["sunset"]).first.map { set in
@@ -136,7 +85,7 @@ final class Weather: ObservableObject {
                          wind: number(current["wind_speed_10m"]),
                          code: Int(number(current["weather_code"])),
                          isDay: number(current["is_day"]) == 1,
-                         hours: hours(root), sunset: sunset, tomorrow: highs.count > 1 && lows.count > 1 ? (highs[1], lows[1]) : nil)
+                         hours: hours(root), sunset: sunset, tomorrow: highs.count > 1 && lows.count > 1 ? (highs[1], lows[1], codes.count > 1 ? Int(codes[1]) : 3) : nil)
         problem = nil
         // No sunrise or sunset where the sun stays up, or down, all day: the last ones are kept.
         if let rise = numbers(daily["sunrise"]).first, let set = numbers(daily["sunset"]).first, rise > 0, set > rise {
@@ -150,13 +99,15 @@ final class Weather: ObservableObject {
         guard let hourly = root["hourly"] as? [String: Any] else { return [] }
         func numbers(_ key: String) -> [Double] { (hourly[key] as? [Any])?.map { ($0 as? NSNumber)?.doubleValue ?? 0 } ?? [] }
         let times = numbers("time"), degrees = numbers("temperature_2m"), codes = numbers("weather_code"), days = numbers("is_day")
+        let chances = numbers("precipitation_probability")
         guard degrees.count == times.count, codes.count == times.count, days.count == times.count else { return [] }
         let shift = (root["utc_offset_seconds"] as? NSNumber)?.doubleValue ?? 0
         let now = Date().timeIntervalSince1970
         return times.indices.filter { times[$0] > now }.prefix(10).map { index in
             let hour = Int((times[index] + shift) / 3600) % 24
             return Conditions.Hour(id: times[index], name: "\(hour)", temperature: degrees[index],
-                                   symbol: Conditions.symbol(Int(codes[index]), isDay: days[index] == 1))
+                                   symbol: Conditions.symbol(Int(codes[index]), isDay: days[index] == 1),
+                                   chance: chances.indices.contains(index) ? Int(chances[index]) : 100, code: Int(codes[index]))
         }
     }
 

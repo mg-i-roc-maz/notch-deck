@@ -72,6 +72,17 @@ final class DiskUsage: ObservableObject {
         }
     }
 
+    /// For the System tile: how many things are in the Trash, asked once while nothing else is running.
+    func countTrashOnce() {
+        guard trashCount == nil, !scanning, !counted else { return }
+        counted = true
+        Task {
+            let count = await Task.detached { Self.countTrash() }.value
+            if trashCount == nil { trashCount = count }
+        }
+    }
+    private var counted = false
+
     // ~/.Trash is protected by macOS: Finder (Automation permission) counts and empties it.
     nonisolated private static func countTrash() -> Int? {
         let result = runTool("/usr/bin/osascript", ["-e", "tell application \"Finder\" to count items of trash"])
