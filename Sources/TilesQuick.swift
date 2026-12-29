@@ -421,6 +421,10 @@ struct NoteTile: View {
                 .focused($focused)
                 .onSubmit { save() }
                 .accessibilityLabel(L("Scrivi una nota", "Write a note"))
+                if let problem = problem ?? notes.fileProblem?.text {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(.orange)
+                        .help(problem).accessibilityLabel(problem)
+                }
                 if size != .small, !model.draft.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button { todo() } label: {
                         Text(L("Da fare", "To do")).font(.system(size: 11, weight: .semibold)).foregroundStyle(ink)
@@ -478,7 +482,11 @@ struct NoteTile: View {
     }
 
     private func save() {
-        guard let id = notes.add(model.draft) else { return }
+        guard let id = notes.add(model.draft) else {
+            // Not saved: the text stays in the field.
+            if !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { problem = notes.fileProblem?.text }
+            return
+        }
         model.draft = ""
         saved = .note(id)
     }

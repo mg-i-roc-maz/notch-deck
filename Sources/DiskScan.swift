@@ -8,7 +8,7 @@ struct DiskEntry: Identifiable, Equatable {
 }
 
 /// Measures only folders whose contents apps download or rebuild by themselves,
-/// so it never reads personal folders (Photos, Documents…). Foundation only, so build.sh can test it on its own.
+/// so it never reads personal folders (Photos, Documents…). Tested in Tests/.
 enum DiskScan {
     /// Relative to the home; the ones that do not exist are skipped.
     static let roots = [

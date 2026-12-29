@@ -18,12 +18,21 @@ final class Tasks: ObservableObject {
     let settings: Settings
     @Published private(set) var trash: [TrashEntry] = []
     @Published var problem: String?
-    private let file = supportFolder.appendingPathComponent("NotchDeck/trash.json")
+    @Published private(set) var fileProblem: FileProblem?
+    private let file: SavedFile<[TrashEntry]>
 
-    init(agenda: Agenda, settings: Settings) {
+    init(agenda: Agenda, settings: Settings, folder: URL = supportFolder.appendingPathComponent("NotchDeck")) {
+        file = SavedFile(folder.appendingPathComponent("trash.json"))
         self.agenda = agenda
         self.settings = settings
-        trash = (try? JSONDecoder().decode([TrashEntry].self, from: Data(contentsOf: file))) ?? []
+        switch file.load() {
+        case .found(let saved): trash = saved
+        case .recovered(let saved):
+            trash = saved
+            file.save(saved)
+        case .missing, .lost: break
+        }
+        fileProblem = file.problem
         expire()
     }
 
@@ -125,9 +134,14 @@ final class Tasks: ObservableObject {
         }
     }
 
-    private func persist() {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(trash).write(to: file, options: .atomic)
+    func dismissFileProblem() {
+        file.problem = nil
+        fileProblem = nil
+    }
+
+    func persist() {
+        file.save(trash)
+        fileProblem = file.problem
     }
 }
 
@@ -337,6 +351,8 @@ struct TodoView: View {
                 }
             }
             .frame(height: 52)
+        } else if let problem = tasks.fileProblem {
+            FileProblemBanner(problem: problem, retry: tasks.persist, dismiss: tasks.dismissFileProblem)
         } else if let problem = tasks.problem {
             BannerCard(icon: "exclamationmark.triangle", color: .red, title: L("Qualcosa non è andato", "Something went wrong"), detail: problem) { EmptyView() }
                 .frame(height: 52)

@@ -8,7 +8,7 @@ struct DockerItem: Identifiable, Equatable {
     var id: String { kind }
 }
 
-/// Finds the docker command on this Mac and reads what it reports. Foundation only, so build.sh can test it on its own.
+/// Finds the docker command on this Mac and reads what it reports. Tested in Tests/.
 enum DockerCLI {
     /// Docker Desktop, Homebrew, OrbStack and Colima put the command in one of these.
     static func candidates(home: URL) -> [String] {

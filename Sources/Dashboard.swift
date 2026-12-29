@@ -123,33 +123,46 @@ final class Dashboard: ObservableObject {
     /// Every tile of the catalogue can be shown at once.
     static let maxTiles = WidgetKind.catalog.count
     /// The first five are a new profile's tiles; the rest fill an old profile up to five.
-    static let defaults: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .system, .nowPlaying]
+    static let usualTiles: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .system, .nowPlaying]
 
     /// What Customize is changing: a tile, or the place of a new one.
     enum Selection: Equatable { case tile(Int), add, event }
 
     @Published var profiles: [Profile] = [] { didSet { save() } }
-    @Published var currentID = UUID() { didSet { UserDefaults.standard.set(currentID.uuidString, forKey: "dashboardProfile") } }
+    @Published var currentID = UUID() { didSet { defaults.set(currentID.uuidString, forKey: "dashboardProfile") } }
     @Published var editing = false { didSet { selection = nil } }
     @Published var selection: Selection?
-    private let file = supportFolder.appendingPathComponent("NotchDeck/dashboard.json")
+    @Published private(set) var fileProblem: FileProblem?
+    private let file: SavedFile<[Profile]>
+    private let defaults: UserDefaults
     private var lastAutoHour = -1
 
-    init() {
-        let saved = try? JSONDecoder().decode([Profile].self, from: Data(contentsOf: file))
+    init(folder: URL = supportFolder.appendingPathComponent("NotchDeck"), defaults: UserDefaults = .standard) {
+        file = SavedFile(folder.appendingPathComponent("dashboard.json"))
+        self.defaults = defaults
+        var saved: [Profile]?
+        var recovered = false
+        switch file.load() {
+        case .found(let list): saved = list
+        case .recovered(let list): (saved, recovered) = (list, true)
+        case .missing, .lost: break
+        }
+        // There is always a profile: an empty list is as good as none.
+        if saved?.isEmpty == true { saved = nil }
         var loaded = saved ?? [
             Profile(name: L("Lavoro", "Work"), slots: [.weather, .reminders, .water, .limits, .dev], auto: true, from: 9, to: 18),
             Profile(name: L("Personale", "Personal"), slots: [.weather, .nowPlaying, .reminders, .water, .launcher]),
         ]
         // Profiles from the four-slot dashboard become five tiles or more, once.
-        let migrate = saved != nil && !UserDefaults.standard.bool(forKey: "dashboardTiles")
+        let migrate = saved != nil && !defaults.bool(forKey: "dashboardTiles")
         if migrate { loaded = loaded.map(Self.migrated) }
         loaded = loaded.map(Self.pruned).map(Self.sized)
-        UserDefaults.standard.set(true, forKey: "dashboardTiles")
+        defaults.set(true, forKey: "dashboardTiles")
         profiles = loaded
-        currentID = UserDefaults.standard.string(forKey: "dashboardProfile").flatMap(UUID.init) ?? profiles[0].id
+        currentID = defaults.string(forKey: "dashboardProfile").flatMap(UUID.init) ?? profiles[0].id
         if !profiles.contains(where: { $0.id == currentID }) { currentID = profiles[0].id }
-        if migrate { save() }
+        fileProblem = file.problem
+        if migrate || recovered { save() }
     }
 
     private static func migrated(_ profile: Profile) -> Profile {
@@ -159,7 +172,7 @@ final class Dashboard: ObservableObject {
             let tile = kind == .launcherWide ? WidgetKind.launcher : kind
             if tile != .empty, tile != .dayProgress, !slots.contains(tile) { slots.append(tile) }
         }
-        for kind in defaults where slots.count < 5 && !slots.contains(kind) { slots.append(kind) }
+        for kind in usualTiles where slots.count < 5 && !slots.contains(kind) { slots.append(kind) }
         copy.slots = Array(slots.prefix(maxTiles))
         return copy
     }
@@ -176,7 +189,7 @@ final class Dashboard: ObservableObject {
         }
         copy.slots.removeAll(where: WidgetKind.retired.contains)
         for kind in WidgetKind.retired { copy.sizes?[kind.rawValue] = nil }
-        for kind in defaults where copy.slots.count < minTiles && !copy.slots.contains(kind) { copy.slots.append(kind) }
+        for kind in usualTiles where copy.slots.count < minTiles && !copy.slots.contains(kind) { copy.slots.append(kind) }
         return copy
     }
 
@@ -205,7 +218,7 @@ final class Dashboard: ObservableObject {
     }
 
     func addProfile() {
-        let profile = Profile(name: L("Profilo \(profiles.count + 1)", "Profile \(profiles.count + 1)"), slots: Array(Self.defaults.prefix(5)))
+        let profile = Profile(name: L("Profilo \(profiles.count + 1)", "Profile \(profiles.count + 1)"), slots: Array(Self.usualTiles.prefix(5)))
         profiles.append(profile)
         currentID = profile.id
     }
@@ -331,9 +344,14 @@ final class Dashboard: ObservableObject {
 
     func removeFromLauncher(_ path: String) { current.launcher.removeAll { $0 == path } }
 
-    private func save() {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(profiles).write(to: file, options: .atomic)
+    func dismissFileProblem() {
+        file.problem = nil
+        fileProblem = nil
+    }
+
+    func save() {
+        file.save(profiles)
+        if fileProblem != file.problem { fileProblem = file.problem }
     }
 }
 
@@ -363,6 +381,9 @@ struct DashboardView: View {
             // Above the tiles, so the details of an event can open over them.
             DayTimeline(agenda: model.agenda, settings: settings, preparation: preparation).zIndex(1)
             TileGrid(model: model, dashboard: dashboard, settings: settings)
+            if let problem = dashboard.fileProblem {
+                FileProblemBanner(problem: problem, retry: dashboard.save, dismiss: dashboard.dismissFileProblem)
+            }
             HStack(spacing: 6) {
                 if dashboard.editing {
                     Text(L("Trascina per spostare o aggiungere", "Drag to move or add")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)

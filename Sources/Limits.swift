@@ -88,18 +88,9 @@ enum Reading {
 
 /// Reads (never writes) the credentials stored by Claude Code.
 func readCredentials() -> Reading {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-    process.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return .failure(L("Portachiavi non leggibile", "Cannot read the Keychain")) }
-    let payload = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    let status = process.terminationStatus
-
-    if status == 0, let found = decode(payload) { return .found(found) }
+    // Long enough to answer the Keychain prompt.
+    let (status, payload) = runTool("/usr/bin/security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], timeout: 120)
+    if status == 0, let found = decode(Data(payload.utf8)) { return .found(found) }
 
     let file = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/.credentials.json")
@@ -107,6 +98,7 @@ func readCredentials() -> Reading {
 
     // 44 = item not found in the Keychain
     if status == 44 || status == 0 { return .missing }
+    if status == -1 { return .failure(L("Portachiavi non leggibile", "Cannot read the Keychain")) }
     return .failure(L("Accesso al Portachiavi negato", "Keychain access denied") + " (\(status))")
 }
 

@@ -12,7 +12,7 @@ struct UnusedApp: Identifiable, Equatable {
     var name: String { url.deletingPathExtension().lastPathComponent }
 }
 
-/// Finds the apps nobody opens any more. Foundation only, so build.sh can test it: when an app was last opened comes from outside.
+/// Finds the apps nobody opens any more. Tested in Tests/: when an app was last opened comes from outside.
 enum UnusedApps {
     /// The choices in the panel, in months; apps used more recently than the first are not even measured.
     static let months = [3, 6, 12]

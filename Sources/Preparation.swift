@@ -205,6 +205,7 @@ final class Preparation: ObservableObject {
                 done.added = []
                 done.start = item.start ?? Date()
                 done.noteID = write(item, done)
+                if shown, done.noteID == nil { problem = notes.fileProblem?.text }
                 if shown { sheet = done } else { sheets[item.id] = done; save() }
             }
         }
@@ -214,6 +215,7 @@ final class Preparation: ObservableObject {
     func saveNote() {
         guard let item else { return }
         sheet.noteID = write(item, sheet)
+        problem = sheet.noteID == nil ? notes.fileProblem?.text : nil
     }
 
     private func write(_ item: Item, _ sheet: Sheet) -> UUID? {

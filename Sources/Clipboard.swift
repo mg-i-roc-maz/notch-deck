@@ -1,7 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 import Combine
-import CryptoKit
 import SwiftUI
 
 extension Clip {
@@ -41,7 +40,6 @@ extension Clip {
 @MainActor
 final class Clipboard: ObservableObject {
     static let shortcut = "⌃⌥V"
-    private static let filesKey = "files"
     /// Bigger texts and images are left out of the history.
     nonisolated private static let maxBytes = 50_000_000
 
@@ -53,6 +51,7 @@ final class Clipboard: ObservableObject {
     /// Just put back on the clipboard, for the moment the confirmation stays on screen.
     @Published private(set) var confirmed: UUID?
     @Published private(set) var problem: String?
+    @Published private(set) var fileProblem: FileProblem?
     /// Asking whether to clear the history.
     @Published var clearing = false
     /// macOS is set to refuse, or to ask every time, when an app reads what others copied.
@@ -74,6 +73,10 @@ final class Clipboard: ObservableObject {
         self.settings = settings
         history = ClipHistory(store.load(), limit: settings.clipLimit)
         seen = board.changeCount
+        fileProblem = store.problem
+        store.onSave = { [weak self] problem in
+            MainActor.assumeIsolated { if self?.fileProblem != problem { self?.fileProblem = problem } }
+        }
         limitWatch = settings.$clipLimit.dropFirst().sink { [weak self] limit in
             guard let self else { return }
             let dropped = history.setLimit(limit)
@@ -89,6 +92,13 @@ final class Clipboard: ObservableObject {
     }
 
     var results: [Clip] { history.matching(query) }
+
+    func retrySave() { store.save(history.clips) }
+
+    func dismissFileProblem() {
+        store.dismissProblem()
+        fileProblem = nil
+    }
 
     // MARK: Watching
 
@@ -108,7 +118,7 @@ final class Clipboard: ObservableObject {
         // Files first: Finder also adds their names as text and their icon as an image.
         if types.contains(.fileURL), let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             let data = Data(urls.map(\.path).joined(separator: "\n").utf8)
-            add(.files, text: String(decoding: data, as: UTF8.self), digest: data, count: urls.count, app: app, content: [Self.filesKey: data])
+            add(.files, text: String(decoding: data, as: UTF8.self), digest: data, count: urls.count, app: app, content: [ClipPart.files: data])
         } else if let text = board.string(forType: .string), !text.allSatisfy(\.isWhitespace) {
             let data = Data(text.utf8)
             guard data.count <= Self.maxBytes else { return }
@@ -133,8 +143,7 @@ final class Clipboard: ObservableObject {
     }
 
     private func add(_ kind: ClipKind, text: String, digest: Data, count: Int, app: String?, content: [String: Data]) {
-        let hash = SHA256.hash(data: digest).map { String(format: "%02x", $0) }.joined()
-        let clip = Clip(kind: kind, text: text, digest: hash, app: app, count: count)
+        let clip = Clip(kind: kind, text: text, digest: Clip.digest(digest), app: app, count: count)
         let dropped = history.add(clip)
         store.save(history.clips, adding: content, for: clip.id, dropping: dropped)
     }
@@ -204,7 +213,7 @@ final class Clipboard: ObservableObject {
         }
         let objects: [NSPasteboardWriting]
         if clip.kind == .files {
-            let paths = String(decoding: content[Self.filesKey] ?? Data(), as: UTF8.self).split(separator: "\n").map(String.init)
+            let paths = String(decoding: content[ClipPart.files] ?? Data(), as: UTF8.self).split(separator: "\n").map(String.init)
             let urls = paths.filter { FileManager.default.fileExists(atPath: $0) }.map { NSURL(fileURLWithPath: $0) }
             guard !urls.isEmpty else {
                 problem = L("I file sono stati spostati o eliminati", "The files were moved or deleted")
@@ -412,6 +421,8 @@ struct ClipboardView: View {
                     }
                 }
             }
+        } else if let problem = clipboard.fileProblem {
+            FileProblemBanner(problem: problem, retry: clipboard.retrySave, dismiss: clipboard.dismissFileProblem)
         } else if let problem = clipboard.problem {
             BannerSlot(key: "problem") {
                 BannerCard(icon: "exclamationmark.triangle", color: .orange, title: L("Copia non riuscita", "Copy failed"), detail: problem) {}

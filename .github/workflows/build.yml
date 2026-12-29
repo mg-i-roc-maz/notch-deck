@@ -4,7 +4,7 @@ name: Build
 # and checks that its version has not been released yet.
 on:
   pull_request:
-    paths: ['Sources/**', 'Resources/**', 'build.sh', '.github/workflows/build.yml']
+    paths: ['Sources/**', 'Resources/**', 'Tests/**', 'build.sh', 'test.sh', '.github/workflows/build.yml']
 
 jobs:
   build:
