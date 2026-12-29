@@ -92,7 +92,10 @@ struct Profile: Codable, Identifiable {
     var calendarAccount: String?
     /// The Mail account the Mail tile reads; nil reads every inbox.
     var mailAccount: String?
-    /// The one tile made bigger than the others, and how much.
+    /// The tiles that are not small, by name; and the next event, large until changed.
+    var sizes: [String: TileSize]?
+    var eventSize: TileSize?
+    /// Saved by 0.40, where one tile at a time could be bigger: still read, then moved to the sizes.
     var big: WidgetKind?
     var bigSize: TileSize?
     /// The colours of the hour behind the dashboard; nil is the lightest.
@@ -111,7 +114,7 @@ final class Dashboard: ObservableObject {
     static let defaults: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .events, .nowPlaying]
 
     /// What Customize is changing: a tile, or the place of a new one.
-    enum Selection: Equatable { case tile(Int), add }
+    enum Selection: Equatable { case tile(Int), add, event }
 
     @Published var profiles: [Profile] = [] { didSet { save() } }
     @Published var currentID = UUID() { didSet { UserDefaults.standard.set(currentID.uuidString, forKey: "dashboardProfile") } }
@@ -129,6 +132,7 @@ final class Dashboard: ObservableObject {
         // Profiles from the four-slot dashboard become five tiles or more, once.
         let migrate = saved != nil && !UserDefaults.standard.bool(forKey: "dashboardTiles")
         if migrate { loaded = loaded.map(Self.migrated) }
+        loaded = loaded.map(Self.sized)
         UserDefaults.standard.set(true, forKey: "dashboardTiles")
         profiles = loaded
         currentID = UserDefaults.standard.string(forKey: "dashboardProfile").flatMap(UUID.init) ?? profiles[0].id
@@ -145,6 +149,17 @@ final class Dashboard: ObservableObject {
         }
         for kind in defaults where slots.count < 5 && !slots.contains(kind) { slots.append(kind) }
         copy.slots = Array(slots.prefix(maxTiles))
+        return copy
+    }
+
+    /// The single bigger tile of 0.40, with the next event smaller to make room for it, as it was there.
+    private static func sized(_ profile: Profile) -> Profile {
+        guard let big = profile.big, let size = profile.bigSize else { return profile }
+        var copy = profile
+        (copy.big, copy.bigSize) = (nil, nil)
+        guard profile.slots.contains(big), profile.sizes == nil else { return copy }
+        copy.sizes = [big.rawValue: size]
+        copy.eventSize = size == .large ? .small : .medium
         return copy
     }
 
@@ -194,7 +209,7 @@ final class Dashboard: ObservableObject {
             guard slots.indices.contains(index) else { return }
             if let other = slots.firstIndex(of: kind) { slots.swapAt(index, other) } else { slots[index] = kind }
             current.slots = slots
-        case nil:
+        case .event?, nil:
             break
         }
     }
@@ -236,11 +251,22 @@ final class Dashboard: ObservableObject {
         return true
     }
 
-    /// Makes a tile bigger, the only one at a time; small, or no tile, gives the room back to the next event.
+    /// The size chosen for a tile, or for the next event when there is no kind.
+    func size(_ kind: WidgetKind?) -> TileSize {
+        guard let kind else { return current.eventSize ?? .large }
+        return current.sizes?[kind.rawValue] ?? .small
+    }
+
     func resize(_ kind: WidgetKind?, _ size: TileSize) {
+        guard size != self.size(kind) else { return }
         var profile = current
-        profile.big = size == .small ? nil : kind
-        profile.bigSize = size == .small ? nil : size
+        if let kind {
+            var sizes = profile.sizes ?? [:]
+            sizes[kind.rawValue] = size == .small ? nil : size
+            profile.sizes = sizes
+        } else {
+            profile.eventSize = size
+        }
         current = profile
     }
 
@@ -300,8 +326,8 @@ struct DashboardView: View {
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.35), value: dashboard.editing)
         .animation(reduceMotion ? nil : .spring(duration: 0.35), value: dashboard.current.slots)
-        .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.18), value: dashboard.current.big)
-        .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.18), value: dashboard.current.bigSize)
+        .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.18), value: dashboard.current.sizes)
+        .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.18), value: dashboard.current.eventSize)
     }
 }
 
@@ -601,14 +627,29 @@ private struct TileGrid: View {
     var body: some View {
         let slots = dashboard.current.slots
         let adding = dashboard.editing && slots.count < Dashboard.maxTiles
-        let count = slots.count + (adding ? 1 : 0)
-        let big = dashboard.editing ? nil : dashboard.current.big.flatMap { slots.firstIndex(of: $0) }
-        let map = Mosaic.places(count, big: big, size: dashboard.current.bigSize ?? .small)
+        let map = Mosaic.places([dashboard.size(nil)] + slots.map { dashboard.size($0) } + (adding ? [.small] : []))
+        // More rows than the screen has room for scroll, with a bit of the next one in sight.
+        let scrolls = map.rows > most
+        ScrollView(.vertical) { mosaic(slots, map, adding: adding) }
+            .scrollDisabled(!scrolls)
+            .scrollClipDisabled(!scrolls)
+            .scrollIndicators(scrolls ? .automatic : .never)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: scrolls ? height(most) + 26 : height(map.rows))
+    }
+
+    /// Five rows at most, fewer on a low screen or with the catalogue open below.
+    private var most: Int {
+        let room = (NSScreen.main?.visibleFrame.height ?? 900) - (dashboard.editing ? 540 : 290)
+        return min(max(Int(room / (row + Self.gap)), 2), 5)
+    }
+
+    private func mosaic(_ slots: [WidgetKind], _ map: (tiles: [Mosaic.Place], rows: Int), adding: Bool) -> some View {
         ZStack(alignment: .topLeading) {
-            Color.clear.frame(height: height(Mosaic.rows(count)))
-            put(EventTile(model: model, dashboard: dashboard, settings: settings, agenda: model.agenda, health: model.health, size: map.event.size), map.event)
+            Color.clear.frame(height: height(map.rows))
+            put(EventTile(model: model, dashboard: dashboard, settings: settings, agenda: model.agenda, health: model.health, size: map.tiles[0].size), map.tiles[0])
             ForEach(Array(slots.enumerated()), id: \.element) { index, kind in
-                let place = map.tiles[index]
+                let place = map.tiles[index + 1]
                 put(TileCard(kind: kind, index: index, size: place.size, model: model, dashboard: dashboard, settings: settings, mirror: $mirror)
                     .arrive(index), place)
             }
@@ -627,12 +668,13 @@ private struct TileGrid: View {
 }
 
 /// A tile: its name, its value and a round button for its quick action where it has one, over a large faint icon in its colour.
-/// The whole tile opens its section. Under the pointer it shows a button that makes it large and a grip to pull its edge, and
-/// with more room it tells more.
+/// The whole tile opens its section. Under the pointer it shows the four sizes and a grip to pull its edge, and with more room
+/// it tells more.
 /// In Customize it wobbles, can be dragged to another place, and takes the tiles let go on it.
 private struct TileCard: View {
     let kind: WidgetKind
     let index: Int
+    /// What it has room for, which can be more than the size chosen.
     let size: TileSize
     @ObservedObject var model: Model
     @ObservedObject var dashboard: Dashboard
@@ -640,8 +682,7 @@ private struct TileCard: View {
     @Binding var mirror: Bool
     @State private var hovering = false
     @State private var targeted = false
-    /// The size the tile had when its edge was taken; it clears itself however the pull ends, cancelled included.
-    @GestureState private var pulled: TileSize?
+    @State private var pulled = false
     /// The size the camera's tile goes back to.
     @State private var before = TileSize.small
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -653,9 +694,9 @@ private struct TileCard: View {
         return openAction(kind, opens: opens, model: model)
     }
     private var named: Bool { !settings.hideWidgetHeaders }
-    private var active: Bool { (hovering || pulled != nil) && !dashboard.editing }
-    /// A short tile has no room for the button: its edge and its menu are enough.
-    private var sizeable: Bool { named || size == .large }
+    private var active: Bool { (hovering || pulled) && !dashboard.editing }
+    /// A short tile has no room for the sizes: its edge and its menu are enough.
+    private var sizeable: Bool { named || size.tall }
 
     var body: some View {
         layout
@@ -679,13 +720,12 @@ private struct TileCard: View {
                 if dashboard.editing {
                     editBadges
                 } else if sizeable {
-                    SizeButton(large: size == .large, title: size == .large ? L("Riduci \(kind.title)", "Shrink \(kind.title)") : L("Ingrandisci \(kind.title)", "Enlarge \(kind.title)")) {
-                        resize(size == .large ? .small : .large)
-                    }
-                    .opacity(active ? 1 : 0)
+                    SizeBar(chosen: dashboard.size(kind), title: kind.title) { resize($0) }.opacity(active ? 1 : 0).allowsHitTesting(active)
                 }
             }
-            .overlay(alignment: .trailing) { if !dashboard.editing { grip } }
+            .overlay(alignment: .trailing) {
+                if !dashboard.editing { EdgeGrip(size: size, visible: active, model: model, pulled: $pulled) { resize($0) } }
+            }
             .modifier(Wobble(active: dashboard.editing && !selected && !targeted && !reduceMotion, seed: index))
             .scaleEffect(targeted ? 1.03 : 1)
             .animation(.easeOut(duration: 0.18), value: active)
@@ -694,19 +734,31 @@ private struct TileCard: View {
             .modifier(TileDrop(enabled: dashboard.editing, targeted: $targeted) { dashboard.drop($0, at: index) })
             .modifier(TileDrag(enabled: dashboard.editing, payload: "tile:" + kind.rawValue, kind: kind))
             .contextMenu {
-                if !dashboard.editing {
-                    ForEach(TileSize.allCases.filter { $0 != size }, id: \.self) { other in Button(Self.name(other)) { resize(other) } }
-                }
+                if !dashboard.editing { SizeMenu(chosen: dashboard.size(kind)) { resize($0) } }
             }
             .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
             .accessibilityAddTraits(dashboard.editing ? .isButton : [])
             .accessibilityHint(dashboard.editing ? L("Trascinala per spostarla, o toccala per cambiarla", "Drag it to move it, or tap it to change it") : "")
-            .accessibilityAction(named: size == .large ? L("Riduci", "Shrink") : L("Ingrandisci", "Enlarge")) { resize(size == .large ? .small : .large) }
+            .accessibilityAdjustableAction { way in
+                let step = dashboard.size(kind).step + (way == .increment ? 1 : -1)
+                if TileSize.allCases.indices.contains(step) { resize(TileSize.allCases[step]) }
+            }
     }
 
     @ViewBuilder private var layout: some View {
         let spreads = TileDetails.spreads(kind)
-        if size == .large {
+        if size == .extra, !spreads {
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if named { header(true) }
+                    line(buttons: true)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 170)
+                // Clear of the large icon.
+                TileDetails(kind: kind, size: size, model: model).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 40)
+            }
+        } else if size.tall {
             VStack(alignment: .leading, spacing: 4) {
                 if named { header(true) }
                 if spreads {
@@ -772,56 +824,18 @@ private struct TileCard: View {
             .accessibilityHidden(true)
     }
 
-    /// The right edge: pulled, the tile goes from small to medium to large, and back.
-    private var grip: some View {
-        Capsule().fill(Color.white).frame(width: 5, height: 24)
-            .opacity(active ? 1 : 0)
-            .frame(width: 11, height: 44)
-            .contentShape(Rectangle())
-            .modifier(EdgePointer())
-            .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                    .updating($pulled) { _, start, _ in if start == nil { start = size } }
-                    .onChanged { value in
-                        let start = pulled ?? size
-                        let way = value.translation.width
-                        let steps = abs(way) < 26 ? 0 : abs(way) < 120 ? 1 : 2
-                        let target = TileSize.allCases[min(max(start.step + (way < 0 ? -steps : steps), 0), 2)]
-                        if target != size { resize(target) }
-                    }
-            )
-            .onChange(of: pulled != nil) { _, pulling in
-                if pulling { return model.pulling = true }
-                // The pull can end outside the panel: time to come back before it closes.
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    model.pulling = false
-                }
-            }
-            .onDisappear { model.pulling = false }
-            .accessibilityHidden(true)
-    }
-
     private func resize(_ to: TileSize) {
-        if kind == .mirror, to != .large { mirror = false }
+        if kind == .mirror, !to.tall { mirror = false }
         dashboard.resize(kind, to)
     }
 
     private func toggleMirror() {
         mirror.toggle()
         if mirror {
-            before = dashboard.current.big == .mirror ? size : .small
-            dashboard.resize(.mirror, .large)
+            before = dashboard.size(.mirror)
+            if !before.tall { dashboard.resize(.mirror, .large) }
         } else {
             dashboard.resize(.mirror, before)
-        }
-    }
-
-    static func name(_ size: TileSize) -> String {
-        switch size {
-        case .small: return L("Piccola", "Small")
-        case .medium: return L("Media", "Medium")
-        case .large: return L("Grande", "Large")
         }
     }
 
@@ -843,21 +857,6 @@ private struct TileCard: View {
             }
         }
         .padding(6)
-    }
-}
-
-/// The pointer of an edge that can be pulled, where macOS lets a view choose it.
-private struct EdgePointer: ViewModifier {
-    func body(content: Content) -> some View {
-        #if compiler(>=6.0)
-        if #available(macOS 15, *) {
-            content.pointerStyle(.frameResize(position: .trailing))
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
     }
 }
 
@@ -1081,6 +1080,13 @@ private struct Catalog: View {
             HStack(spacing: 8) {
                 Text(hint).font(.system(size: 11)).foregroundStyle(targeted ? Color.red : Color.secondary).lineLimit(1)
                 Spacer(minLength: 4)
+                if dashboard.selection == .event || dashboard.selectedKind != nil {
+                    Picker("", selection: Binding(get: { dashboard.size(dashboard.selectedKind) }, set: { dashboard.resize(dashboard.selectedKind, $0) })) {
+                        ForEach(TileSize.allCases, id: \.self) { Text($0.letter).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .accessibilityLabel(L("Misura", "Size"))
+                }
                 Text(L("\(slots.count) di \(Dashboard.maxTiles)", "\(slots.count) of \(Dashboard.maxTiles)"))
                     .font(.system(size: 11, weight: .bold)).monospacedDigit()
                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -1132,6 +1138,7 @@ private struct Catalog: View {
     private var hint: String {
         if targeted { return L("Rilascia per togliere la tile", "Let go to remove the tile") }
         if dashboard.selection == .add { return L("Scegli la tile da aggiungere", "Choose the tile to add") }
+        if dashboard.selection == .event { return L("Scegli la misura del prossimo evento", "Choose the size of the next event") }
         if let kind = dashboard.selectedKind {
             return L("Sostituisci «\(kind.title)» con… (quelle già mostrate si scambiano)",
                      "Replace “\(kind.title)” with… (tiles already shown swap places)")
@@ -1242,13 +1249,13 @@ private struct TileContent: View {
         case .nowPlaying: MusicTile(media: model.media)
         case .shelf: ShelfTile(shelf: model.shelf)
         case .pomodoro: FocusTile(focus: model.focus)
-        case .note: NoteTile(model: model, notes: model.notes, large: size == .large)
-        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard, large: size == .large)
-        case .shortcuts: ShortcutsWidget(dashboard: dashboard, large: size == .large)
-        case .quickActions: QuickActionsWidget(actions: model.quickActions, large: size == .large)
+        case .note: NoteTile(model: model, notes: model.notes, large: size.tall)
+        case .launcher, .launcherWide: LauncherWidget(dashboard: dashboard, large: size.tall)
+        case .shortcuts: ShortcutsWidget(dashboard: dashboard, large: size.tall)
+        case .quickActions: QuickActionsWidget(actions: model.quickActions, large: size.tall)
         case .quote: QuoteWidget(size: size)
         case .mirror:
-            if mirror, size == .large {
+            if mirror, size.tall {
                 MirrorView().clipShape(RoundedRectangle(cornerRadius: 10))
             } else {
                 Small(L("Clic per aprire", "Click to open"))
@@ -1532,8 +1539,8 @@ private struct QuoteWidget: View {
         let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
         let quote = Self.quotes[day % Self.quotes.count]
         VStack(alignment: .leading, spacing: 6) {
-            Text("“\(quote.0)”").font(.system(size: size == .large ? 15 : 11, weight: .medium)).italic().lineLimit(size == .large ? 4 : 2)
-            if size == .large { Text(quote.1).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8)) }
+            Text("“\(quote.0)”").font(.system(size: size.tall ? 15 : 11, weight: .medium)).italic().lineLimit(size.tall ? 4 : 2)
+            if size.tall { Text(quote.1).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8)) }
         }
         .help("“\(quote.0)” — \(quote.1)")
     }
