@@ -120,7 +120,8 @@ struct Profile: Codable, Identifiable {
 @MainActor
 final class Dashboard: ObservableObject {
     static let minTiles = 3
-    static let maxTiles = 8
+    /// Every tile of the catalogue can be shown at once.
+    static let maxTiles = WidgetKind.catalog.count
     /// The first five are a new profile's tiles; the rest fill an old profile up to five.
     static let usualTiles: [WidgetKind] = [.weather, .reminders, .water, .limits, .dev, .screenTime, .system, .nowPlaying]
 
@@ -271,7 +272,7 @@ final class Dashboard: ObservableObject {
     }
 
     /// A tile let go on the place at `index`, or on the empty place at the end when `index` is nil.
-    /// One already shown moves there; a new one is put there, or takes the place when there are already eight.
+    /// One already shown moves there; a new one is put there, or takes the place when there is no room for more.
     @discardableResult func drop(_ payload: String, at index: Int?) -> Bool {
         guard let kind = Self.kind(payload) else { return false }
         var slots = current.slots

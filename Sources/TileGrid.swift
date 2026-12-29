@@ -24,10 +24,10 @@ struct TileGrid: View {
             .frame(height: scrolls ? height(most) + 26 : height(map.rows))
     }
 
-    /// Five rows at most, fewer on a low screen or with the catalogue open below.
+    /// As many rows as the screen has room for, seven at most: fewer on a low screen or with the catalogue open below.
     private var most: Int {
         let room = (NSScreen.main?.visibleFrame.height ?? 900) - (dashboard.editing ? 540 : 290)
-        return min(max(Int(room / (row + Self.gap)), 2), 5)
+        return min(max(Int(room / (row + Self.gap)), 2), 7)
     }
 
     private func mosaic(_ slots: [WidgetKind], _ map: (tiles: [Mosaic.Place], rows: Int), adding: Bool) -> some View {
