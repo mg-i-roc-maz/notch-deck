@@ -90,6 +90,29 @@ final class ScreenTime: ObservableObject {
         return total
     }
 
+    struct Day: Identifiable {
+        let id: String
+        let name: String
+        let total: Double
+        let today: Bool
+    }
+
+    private var pastDays: (day: String, days: [Day])?
+
+    /// The last seven days, today last. The past ones are read from their files once a day.
+    var week: [Day] {
+        let key = dayKey()
+        if pastDays?.day != key {
+            let days = (1...6).reversed().compactMap { back -> Day? in
+                guard let date = Calendar.current.date(byAdding: .day, value: -back, to: Date()) else { return nil }
+                return Day(id: dayKey(date), name: date.formatted(.dateTime.weekday(.abbreviated)).lowercased(),
+                           total: load(dayKey(date)).apps.values.reduce(0, +), today: false)
+            }
+            pastDays = (key, days)
+        }
+        return (pastDays?.days ?? []) + [Day(id: key, name: L("oggi", "today"), total: total, today: true)]
+    }
+
     var byCategory: [(category: AppCategory, seconds: Double)] {
         var sums: [AppCategory: Double] = [:]
         for (bundle, seconds) in usage.apps { sums[category(bundle), default: 0] += seconds }
@@ -168,6 +191,12 @@ func durationText(_ seconds: Double) -> String {
     let minutes = Int(seconds / 60)
     if minutes < 1 { return "\(Int(seconds)) s" }
     return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+}
+
+/// "4h 20′", where there is little room.
+func shortTime(_ seconds: Double) -> String {
+    let minutes = Int(seconds / 60)
+    return minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)′"
 }
 
 struct ScreenTimeView: View {

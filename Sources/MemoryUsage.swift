@@ -11,9 +11,21 @@ final class MemoryUsage: ObservableObject {
     /// On while the Memory tab is chosen: the report is read only then.
     var watching = false { didSet { if watching && !oldValue { message = ""; refresh() } } }
     private var reading = false
+    private var lastRead = Date.distantPast
+
+    /// For the System tile, while it lists the apps: every few seconds is enough there.
+    func glance() {
+        guard Date().timeIntervalSince(lastRead) > 6 else { return }
+        read()
+    }
 
     func refresh() {
-        guard watching, !reading else { return }
+        if watching { read() }
+    }
+
+    private func read() {
+        guard !reading else { return }
+        lastRead = Date()
         reading = true
         Task.detached {
             let found = MemoryScan.group(MemoryScan.processes(), footprint: Self.footprint)
@@ -54,7 +66,7 @@ final class MemoryUsage: ObservableObject {
                 stuck.insert(user.id)
                 message = L("\(user.name) è ancora aperta: forse chiede di salvare", "\(user.name) is still open: it may be asking to save")
             }
-            refresh()
+            read()
         }
     }
 
