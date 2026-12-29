@@ -62,11 +62,12 @@ struct Login: Codable {
         return .done
     }
 
-    static func remove(_ name: String) async -> Bool {
-        guard await confirm(L("rimuovere l'accesso di \(name)", "remove the login of \(name)")) else { return false }
-        SecItemDelete(query(name) as CFDictionary)
+    static func remove(_ name: String) async -> Access {
+        guard await confirm(L("rimuovere l'accesso di \(name)", "remove the login of \(name)")) else { return .cancelled }
+        // Still in the Keychain: keep it in the list, or nobody would know it is there.
+        guard [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query(name) as CFDictionary)) else { return .unreadable }
         UserDefaults.standard.set(configured.filter { $0 != name }, forKey: listKey)
-        return true
+        return .done
     }
 
     /// Touch ID, Apple Watch or the Mac password.
@@ -144,6 +145,10 @@ struct LoginPane: View {
                     Muted(L("Restano nel Portachiavi di questo Mac. Si conferma con Touch ID a ogni connessione.",
                             "Kept in this Mac's Keychain. Touch ID confirms each connection."))
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(L("Password e chiave TOTP insieme indeboliscono il secondo fattore: chi apre questo accesso li ha entrambi. Verifica che la tua organizzazione lo permetta.",
+                           "Password and TOTP key together weaken the second factor: whoever opens this login has both. Check that your organisation allows it."))
+                        .font(.system(size: 12)).foregroundStyle(.orange)
+                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(L("Questo Mac non ha una password: senza, i dati non sono al sicuro e non vengono salvati.",
                            "This Mac has no password: without one the values are not safe, so they are not saved."))
@@ -156,14 +161,14 @@ struct LoginPane: View {
                 SectionLabel(L("CODICE ORA", "CODE NOW"))
                 codeCard
                 if failed {
-                    Text(L("Salvataggio nel Portachiavi non riuscito", "Could not save to the Keychain"))
+                    Text(L("Il Portachiavi ha rifiutato la modifica", "The Keychain refused the change"))
                         .font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     if exists {
                         Chip(title: L("Rimuovi", "Remove"), color: Color.red.opacity(0.35)) {
-                            Task { @MainActor in if await Login.remove(name) { close() } }
+                            Task { @MainActor in finish(await Login.remove(name)) }
                         }
                     }
                     Spacer(minLength: 0)
@@ -243,12 +248,14 @@ struct LoginPane: View {
     private func save() {
         guard ready, let totp else { return }
         let login = Login(username: username, fixed: fixed, totp: totp, codeFirst: codeFirst)
-        Task { @MainActor in
-            switch await login.save(name) {
-            case .done: close()
-            case .unreadable: failed = true
-            case .cancelled: break
-            }
+        Task { @MainActor in finish(await login.save(name)) }
+    }
+
+    private func finish(_ access: Login.Access) {
+        switch access {
+        case .done: close()
+        case .unreadable: failed = true
+        case .cancelled: break
         }
     }
 }
