@@ -30,7 +30,7 @@ final class Tasks: ObservableObject {
     private var store: EKEventStore { agenda.store }
 
     @discardableResult
-    func add(_ title: String, due: Date?) -> Bool {
+    func add(_ title: String, due: Date?, allDay: Bool = false) -> Bool {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
@@ -44,7 +44,10 @@ final class Tasks: ObservableObject {
         let reminder = EKReminder(eventStore: store)
         reminder.title = text
         reminder.calendar = list
-        if let due { reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: due) }
+        if let due {
+            let parts: Set<Calendar.Component> = allDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
+            reminder.dueDateComponents = Calendar.current.dateComponents(parts, from: due)
+        }
         return save(reminder)
     }
 

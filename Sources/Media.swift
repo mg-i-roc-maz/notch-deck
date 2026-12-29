@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import IOKit.pwr_mgt
 import ServiceManagement
 import SwiftUI
@@ -221,47 +220,5 @@ struct QuickActionsWidget: View {
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// The front camera, flipped like a mirror. Runs only while the widget is on screen.
-struct MirrorView: NSViewRepresentable {
-    func makeNSView(context: Context) -> MirrorNSView { MirrorNSView() }
-    func updateNSView(_ view: MirrorNSView, context: Context) {}
-    static func dismantleNSView(_ view: MirrorNSView, coordinator: ()) { view.stop() }
-}
-
-final class MirrorNSView: NSView {
-    private let session = AVCaptureSession()
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-            guard granted else { return }
-            DispatchQueue.main.async { self.start() }
-        }
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    private func start() {
-        guard let camera = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: camera),
-              session.canAddInput(input) else { return }
-        session.addInput(input)
-        let preview = AVCaptureVideoPreviewLayer(session: session)
-        preview.videoGravity = .resizeAspectFill
-        preview.frame = bounds
-        preview.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        preview.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1))
-        layer?.addSublayer(preview)
-        let session = session
-        DispatchQueue.global().async { session.startRunning() }
-    }
-
-    func stop() {
-        let session = session
-        DispatchQueue.global().async { session.stopRunning() }
     }
 }

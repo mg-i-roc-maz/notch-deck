@@ -66,7 +66,7 @@ final class Agenda: ObservableObject {
     /// Today's timed events that have not ended yet.
     var meetings: [Item] {
         let now = Date()
-        return Array(events.filter { !$0.allDay && ($0.end ?? now) > now && Calendar.current.isDateInToday($0.start ?? now) }.prefix(4))
+        return events.filter { !$0.allDay && ($0.end ?? now) > now && Calendar.current.isDateInToday($0.start ?? now) }
     }
 
     var inMeeting: Bool {
