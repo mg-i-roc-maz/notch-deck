@@ -94,11 +94,12 @@ final class Notes: ObservableObject {
 
     var latest: [String] { all.prefix(2).map(\.title) }
 
-    /// A note written from the Today card. False when it could not be saved: it is not added, and stays where it was written.
-    @discardableResult func add(_ text: String) -> Bool {
+    /// A note written from the Today card, and its id. Nil when it could not be saved: it is not added, and stays where it was written.
+    @discardableResult func add(_ text: String) -> UUID? {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return true }
-        return keep { all.insert(Note(body: line), at: 0) }
+        guard !line.isEmpty else { return nil }
+        let note = Note(body: line)
+        return keep { all.insert(note, at: 0) } ? note.id : nil
     }
 
     /// A line at the end of the "Jottings" note, which is created the first time. False when it could not be saved.
@@ -106,7 +107,7 @@ final class Notes: ObservableObject {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return true }
         let title = L("Appunti", "Jottings")
-        guard let index = all.firstIndex(where: { $0.title == title }) else { return add(title + "\n" + line) }
+        guard let index = all.firstIndex(where: { $0.title == title }) else { return add(title + "\n" + line) != nil }
         return keep {
             all[index].body += (all[index].body.hasSuffix("\n") ? "" : "\n") + line
             all[index].updated = Date()

@@ -121,7 +121,7 @@ struct PanelView: View {
 
     @ViewBuilder private var content: some View {
         switch model.current {
-        case .today: DashboardView(model: model, dashboard: model.dashboard, settings: model.settings)
+        case .today: DashboardView(model: model, dashboard: model.dashboard, settings: model.settings, preparation: model.preparation)
         case .calendar: CalendarModuleView(agenda: model.agenda)
         case .todo: TodoView(tasks: model.tasks, agenda: model.agenda)
         case .notes: NotesView(notes: model.notes)
