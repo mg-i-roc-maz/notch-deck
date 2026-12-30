@@ -62,16 +62,18 @@ struct BannerCard<Trailing: View>: View {
     let title: String
     let detail: String
     @ViewBuilder var trailing: Trailing
-    @State private var beat = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(color)
                 .frame(width: 34, height: 34)
-                .background(color.opacity(0.2), in: RoundedRectangle(cornerRadius: 11))
-                .scaleEffect(beat ? 1.07 : 1)
-                .shadow(color: color.opacity(beat ? 0.5 : 0), radius: beat ? 8 : 0)
+                .background {
+                    if pulse {
+                        Pulse(color: color.opacity(0.2), side: 34, corner: 11, seconds: 1.1, beats: [("transform.scale", 1, 1.18)]).id(color)
+                    } else {
+                        RoundedRectangle(cornerRadius: 11).fill(color.opacity(0.2))
+                    }
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
@@ -86,14 +88,70 @@ struct BannerCard<Trailing: View>: View {
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(color.opacity(pulse || dashed ? 0.3 : 0), style: StrokeStyle(lineWidth: 1, dash: dashed ? [4, 3] : []))
         }
-        .onAppear { if pulse { start() } }
-        .onChange(of: pulse) { _, on in if on { start() } else { beat = false } }
+    }
+}
+
+/// A coloured shape that beats, moved by Core Animation: an endless SwiftUI animation wakes the app at every frame.
+final class PulseView: NSView {
+    private let shape = CALayer()
+    private let beats: [CABasicAnimation]
+
+    /// - beats: what changes, from and to. With one way only, each beat starts over instead of coming back.
+    init(color: NSColor, side: CGFloat, corner: CGFloat, seconds: Double, back: Bool = true, beats: [(key: String, from: Double, to: Double)]) {
+        self.beats = beats.map { key, from, to in
+            let beat = CABasicAnimation(keyPath: key)
+            (beat.fromValue, beat.toValue) = (from, to)
+            beat.duration = seconds
+            beat.autoreverses = back
+            beat.repeatCount = .infinity
+            beat.timingFunction = CAMediaTimingFunction(name: back ? .easeInEaseOut : .easeOut)
+            return beat
+        }
+        super.init(frame: .zero)
+        wantsLayer = true
+        shape.bounds.size = CGSize(width: side, height: side)
+        shape.cornerRadius = corner
+        shape.backgroundColor = color.cgColor
+        shape.shadowColor = color.cgColor
+        shape.shadowOffset = .zero
+        layer?.addSublayer(shape)
     }
 
-    private func start() {
-        guard !reduceMotion else { return }
-        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { beat = true }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
     }
+
+    // Core Animation drops the beats when the view leaves the window: they start again when it is back.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        for beat in beats { shape.add(beat, forKey: beat.keyPath) }
+    }
+}
+
+/// The same inside a SwiftUI view. Its colour is read once: give it an identity that follows the colour.
+private struct Pulse: NSViewRepresentable {
+    let color: Color
+    let side: CGFloat
+    let corner: CGFloat
+    let seconds: Double
+    var back = true
+    let beats: [(key: String, from: Double, to: Double)]
+
+    func makeNSView(context: Context) -> PulseView {
+        PulseView(color: NSColor(color), side: side, corner: corner, seconds: seconds, back: back, beats: beats)
+    }
+
+    func updateNSView(_ view: PulseView, context: Context) {}
 }
 
 /// The banner slot: always the same height, sliding in from the top when what it says changes.
@@ -187,17 +245,12 @@ struct PressStyle: ButtonStyle {
 struct NowDot: View {
     let color: Color
     var size: CGFloat = 12
-    @State private var spread = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Circle().fill(color).frame(width: size, height: size)
-            .background(Circle().fill(color.opacity(0.4)).scaleEffect(spread ? 2 : 1).opacity(spread ? 0 : 1))
+            .background(Pulse(color: color.opacity(0.4), side: size, corner: size / 2, seconds: 1.4, back: false,
+                              beats: [("transform.scale", 1, 2), ("opacity", 1, 0)]).id(color))
             .frame(width: size + 4, height: size + 4)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { spread = true }
-            }
     }
 }
 

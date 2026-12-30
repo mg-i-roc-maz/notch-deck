@@ -259,7 +259,7 @@ private struct WeekBars: View {
 
 /// Whether the Mac is fine and, when it is not, what to do: quit the heaviest app or make room on the disk.
 struct SystemTile: View {
-    @ObservedObject var model: Model
+    let model: Model
     @ObservedObject var system: SystemStats
     @ObservedObject var memory: MemoryUsage
     @ObservedObject var disk: DiskUsage
@@ -290,12 +290,13 @@ struct SystemTile: View {
                 guard lists else { return }
                 if size == .extra { disk.countTrashOnce() }
                 while !Task.isCancelled {
-                    if model.shown { memory.glance() }
+                    memory.glance()
                     try? await Task.sleep(for: .seconds(3))
                 }
             }
             .onChange(of: size) { _, _ in asking = nil }
-            .onChange(of: model.shown) { _, shown in if !shown { asking = nil } }
+            // Back with the panel: a question left open is not asked again.
+            .onAppear { asking = nil }
     }
 
     @ViewBuilder private var content: some View {

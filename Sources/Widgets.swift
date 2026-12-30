@@ -91,12 +91,15 @@ final class SystemStats: ObservableObject {
     @Published private(set) var load = 0.0
     let ramTotal = Double(ProcessInfo.processInfo.physicalMemory)
     private var previous: (busy: Double, total: Double)?
+    private var diskRead = Date.distantPast
 
     func refresh() {
         readCPU()
         readRAM()
         var averages = [0.0, 0.0, 0.0]
         if getloadavg(&averages, 3) > 0 { load = averages[0] }
+        guard Date().timeIntervalSince(diskRead) > 10 else { return }
+        diskRead = Date()
         let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
         diskFree = Double(values?.volumeAvailableCapacityForImportantUsage ?? 0)
         diskTotal = Double(values?.volumeTotalCapacity ?? 0)

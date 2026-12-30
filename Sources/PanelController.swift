@@ -19,7 +19,11 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
 final class PanelController {
     private let model: Model
     private let panel: NotchPanel
+    /// In the window only while the panel is open: SwiftUI keeps running endless animations in a window that is ordered out.
+    private let host: NSView
     private var timer: Timer?
+    private var pace = Pointer()
+    private var levelCheck = Date.distantPast
     private var insideSince: Date?
     private var outsideSince: Date?
     private var screen: NSScreen?
@@ -45,10 +49,14 @@ final class PanelController {
         panel.level = .popUpMenu
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.hidesOnDeactivate = false
-        let root = PanelView(model: model) { [weak self] value in
-            Task { @MainActor in self?.resize(to: value) }
-        }
-        panel.contentView = FirstClickHostingView(rootView: root)
+        // The controller is not there yet, and the view needs it.
+        weak var controller: PanelController?
+        host = FirstClickHostingView(rootView: PanelView(model: model) { value in
+            Task { @MainActor in controller?.resize(to: value) }
+        })
+        controller = self
+        // Ready from the start, so the first opening is as quick as the others.
+        panel.contentView = host
         // AirDrop, Mail and the file chooser are normal windows: they would open under a menu-level panel.
         Self.lower = { [weak self] busy in self?.busy = busy; self?.updateLevel() }
         model.shelf.onBusy = Self.lower
@@ -56,9 +64,25 @@ final class PanelController {
         model.clipboard.onFinish = { [weak self] paste in
             if paste { self?.close { Clipboard.paste() } } else { self?.close() }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.track() }
+        follow(every: pace.interval)
+        onDisplaySleep { [weak self] asleep in
+            guard let self else { return }
+            pace.asleep = asleep
+            follow(every: pace.interval)
         }
+    }
+
+    /// - every: 0 stops looking.
+    private func follow(every seconds: TimeInterval) {
+        guard seconds != timer?.timeInterval ?? 0 else { return }
+        timer?.invalidate()
+        timer = nil
+        guard seconds > 0 else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.track() }
+        }
+        timer.tolerance = seconds / 5
+        self.timer = timer
     }
 
     private static var lower: ((Bool) -> Void)?
@@ -110,6 +134,8 @@ final class PanelController {
     private func track() {
         updateDot()
         let mouse = NSEvent.mouseLocation
+        pace.see(mouse)
+        follow(every: pace.interval)
         // While the close animation runs the window is still visible: the notch can reopen it.
         if !panel.isVisible || !model.shown {
             guard let target = NSScreen.screens.first(where: { hotZone($0).contains(mouse) }) else {
@@ -123,7 +149,11 @@ final class PanelController {
             }
             return
         }
-        updateLevel()
+        // Asking for the list of windows is the slowest step here.
+        if Date().timeIntervalSince(levelCheck) > 0.4 {
+            levelCheck = Date()
+            updateLevel()
+        }
         if let area = keepArea, !area.contains(mouse) { keepArea = nil }
         // The notch sits above the panel, so resting on it counts as inside too.
         let inside = content.insetBy(dx: -12, dy: -12).contains(mouse)
@@ -196,6 +226,7 @@ final class PanelController {
         closing?.cancel()
         closing = nil
         model.opened()
+        if panel.contentView !== host { panel.contentView = host }
         place()
         panel.orderFrontRegardless()
         // Next turn of the run loop, so the collapsed state is drawn before it springs open.
@@ -213,9 +244,14 @@ final class PanelController {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             self?.panel.orderOut(nil)
-            guard let finish else { return }
-            try? await Task.sleep(for: .milliseconds(50))
-            finish()
+            if let finish {
+                try? await Task.sleep(for: .milliseconds(50))
+                finish()
+            }
+            // A drag that started in the panel goes on after it closes: its view stays until the button is up.
+            while !Task.isCancelled, NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            self?.panel.contentView = NSView()
         }
     }
 
@@ -239,5 +275,30 @@ final class PanelController {
         let width = Self.width + 2 * Self.margin
         panel.setFrame(NSRect(x: screen.frame.midX - width / 2, y: panelTop(screen) - height - Self.margin,
                               width: width, height: height + Self.margin), display: true)
+    }
+}
+
+/// How often to look at the pointer: closely while it moves, seldom while it rests, never while the display sleeps.
+struct Pointer {
+    var asleep = false
+    private var last = CGPoint(x: -1, y: -1)
+    private var moved = Date.distantPast
+    private var now = Date()
+
+    mutating func see(_ point: CGPoint, at date: Date = Date()) {
+        now = date
+        if point != last { (last, moved) = (point, date) }
+    }
+
+    var interval: TimeInterval { asleep ? 0 : now.timeIntervalSince(moved) < 2 ? 0.08 : 0.25 }
+}
+
+/// Says when the display goes to sleep, or another user takes the screen, and when it is back.
+@MainActor func onDisplaySleep(_ change: @escaping @MainActor (Bool) -> Void) {
+    for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.sessionDidResignActiveNotification, true),
+                           (NSWorkspace.screensDidWakeNotification, false), (NSWorkspace.sessionDidBecomeActiveNotification, false)] {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { change(asleep) }
+        }
     }
 }

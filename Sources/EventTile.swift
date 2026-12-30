@@ -4,7 +4,7 @@ import SwiftUI
 /// The first tile, Today: a Health reminder waiting or the next meeting, then the ones after it. Once they are over, a word to unwind.
 /// Large until another size is chosen.
 struct EventTile: View {
-    @ObservedObject var model: Model
+    let model: Model
     @ObservedObject var dashboard: Dashboard
     @ObservedObject var settings: Settings
     @ObservedObject var agenda: Agenda

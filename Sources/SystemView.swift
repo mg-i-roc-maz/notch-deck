@@ -78,6 +78,7 @@ struct SystemView: View {
             }
         }
         .frame(height: 300, alignment: .top)
+        .onAppear { memory.watching = pane == .memory }
         .onDisappear { memory.watching = false }
     }
 

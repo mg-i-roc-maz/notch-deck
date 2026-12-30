@@ -183,7 +183,11 @@ struct LoginPane: View {
         }
         .onSubmit(save)
         .onExitCommand(perform: close)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            // Back with the panel: what was typed is still here.
+            typed(![username, fixed, key].allSatisfy(\.isEmpty))
+        }
         .onChange(of: [username, fixed, key]) { _, values in typed(values.contains { !$0.isEmpty }) }
         .onDisappear { typed(false) }
     }

@@ -61,10 +61,19 @@ final class StatusItem {
         }
         model.vpn.refresh()
         update()
-        // Once a second is enough for the countdowns and costs nothing when the text does not change.
+        run(true)
+        onDisplaySleep { [weak self] asleep in self?.run(!asleep) }
+    }
+
+    /// Once a second is enough for the countdowns and costs nothing when the text does not change.
+    private func run(_ on: Bool) {
+        timer?.invalidate()
+        timer = nil
+        guard on else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

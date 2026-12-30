@@ -5,7 +5,7 @@ import SwiftUI
 struct TileBody: View {
     let kind: WidgetKind
     let size: TileSize
-    @ObservedObject var model: Model
+    let model: Model
     @ObservedObject var dashboard: Dashboard
 
     var body: some View {
@@ -33,7 +33,7 @@ struct TileBody: View {
 
 /// Today's reminders, the overdue ones included and pointed out, or that there are none left.
 private struct TodoTile: View {
-    @ObservedObject var model: Model
+    let model: Model
     @ObservedObject var agenda: Agenda
     let size: TileSize
     @Environment(\.tileNamed) private var named

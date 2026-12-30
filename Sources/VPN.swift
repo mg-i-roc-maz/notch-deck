@@ -8,7 +8,7 @@ enum VPNState {
     case off, on, changing
 }
 
-struct Connection: Identifiable {
+struct Connection: Identifiable, Equatable {
     var id: String { "\(kind.rawValue):\(target)" }
     let kind: VPNKind
     let name: String
@@ -75,15 +75,17 @@ final class VPN: ObservableObject {
                 blick.connections.append(Connection(kind: .tunnelblick, name: name, target: name, detail: "Tunnelblick", state: .on))
             }
             publish(blick.connections + others.0 + others.1 + loose)
-            needsPermission = blick.denied
+            if needsPermission != blick.denied { needsPermission = blick.denied }
             // Says why Tunnelblick could not be read, until it answers again.
             if let failure = blick.failure, !failure.isEmpty, pending.isEmpty {
                 problem = "Tunnelblick: " + failure
             } else if blick.failure == nil, problem?.hasPrefix("Tunnelblick: ") == true {
                 problem = nil
             }
-            wireGuardEmpty = wireGuardInstalled && !others.0.contains { $0.detail == "WireGuard" }
-            summary = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count) · OpenVPN \(loose.count)"
+            let empty = wireGuardInstalled && !others.0.contains { $0.detail == "WireGuard" }
+            if wireGuardEmpty != empty { wireGuardEmpty = empty }
+            let counts = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count) · OpenVPN \(loose.count)"
+            if summary != counts { summary = counts }
             loading = false
         }
     }
@@ -95,11 +97,12 @@ final class VPN: ObservableObject {
     }
 
     private func publish(_ found: [Connection]) {
-        connections = found.map { connection in
+        let marked = found.map { connection in
             var copy = connection
             if pending.contains(copy.id) { copy.state = .changing }
             return copy
         }
+        if marked != connections { connections = marked }
     }
 
     func openAutomationSettings() {

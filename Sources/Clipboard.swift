@@ -72,7 +72,10 @@ final class Clipboard: ObservableObject {
     private var nextTrim = Date.distantPast
     private var clears = 0
     private var timer: Timer?
+    /// What the timer was set for.
+    private var pace: (on: Bool, end: Date?)?
     private var limitWatch: AnyCancellable?
+    private var paceWatch: AnyCancellable?
     private var fading: Task<Void, Never>?
 
     init(settings: Settings, folder: URL = supportFolder.appendingPathComponent("NotchDeck/Clipboard"), board: NSPasteboard = .general,
@@ -98,11 +101,26 @@ final class Clipboard: ObservableObject {
             let dropped = history.setLimit(limit, days: days, bytes: megabytes * 1_000_000)
             if !dropped.isEmpty { store.save(history.clips, dropping: dropped) }
         }
-        // macOS does not announce a copy: comparing a counter twice a second is the only way, and costs next to nothing.
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        setPace()
+        // After the change, which is announced before it happens.
+        paceWatch = settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.setPace() }
+    }
+
+    /// macOS does not announce a copy: comparing a counter twice a second is the only way.
+    /// While nothing is recorded, once a minute is enough for what expires, and the end of a pause has its own time.
+    private func setPace() {
+        let on = settings.isOn(.clipboard) && !settings.clipOff
+        let end = on ? nil : settings.clipPauseEnd
+        guard pace?.on != on || pace?.end != end else { return }
+        // At once, so nothing copied from here on is taken for what came before, or the other way round.
+        if pace != nil { check() }
+        pace = (on, end)
+        timer?.invalidate()
+        let interval = on ? 0.5 : 60
+        let timer = Timer(fire: min(end ?? .distantFuture, Date().addingTimeInterval(interval)), interval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
-        timer.tolerance = 0.1
+        timer.tolerance = on ? 0.1 : 1
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

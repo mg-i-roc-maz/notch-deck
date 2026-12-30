@@ -118,7 +118,11 @@ struct HostsPane: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .onExitCommand { if !saving { close() } }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            // Back with the panel: what was typed is still here.
+            hosts.draft = changed
+        }
         .onChange(of: changed) { _, value in hosts.draft = value }
         .onDisappear { hosts.draft = false }
     }
