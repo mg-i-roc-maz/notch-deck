@@ -20,7 +20,11 @@ func runTool(_ path: String, _ arguments: [String], timeout: TimeInterval = 10,
     let exited = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
     process.terminationHandler = { _ in exited.signal() }
     let deadline = DispatchTime.now() + timeout
-    do { try process.run() } catch { return (-1, "") }
+    let name = (path as NSString).lastPathComponent
+    do { try process.run() } catch {
+        Log.failed(.process, "Tool not started", name)
+        return (-1, "")
+    }
 
     // Input and output move while the tool runs: a full pipe on either side must not stop the clock.
     let queue = DispatchQueue(label: "it.rocco.notchdeck.tool")
@@ -48,6 +52,7 @@ func runTool(_ path: String, _ arguments: [String], timeout: TimeInterval = 10,
 
     let late = exited.wait(timeout: deadline) == .timedOut
     if late {
+        Log.failed(.process, "Tool stopped: too slow", name)
         process.terminate()
         if exited.wait(timeout: .now() + 1) == .timedOut {
             kill(process.processIdentifier, SIGKILL)

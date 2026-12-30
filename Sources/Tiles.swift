@@ -329,8 +329,8 @@ private struct LimitsTile: View {
     }
 
     var body: some View {
-        let tools = [("Claude", limits.claude), ("Codex", limits.codex)].map { name, outcome in
-            (name: name, all: outcome.limits.map { Entry(tool: name, limit: $0) })
+        let tools = AIService.allCases.map { service in
+            (name: service.name, all: (limits.outcomes[service]?.limits ?? []).map { Entry(tool: service.name, limit: $0) })
         }.filter { !$0.all.isEmpty }
         let worst = tools.flatMap(\.all).max { ($0.limit.percent, $0.limit.reset ?? .distantPast) < ($1.limit.percent, $1.limit.reset ?? .distantPast) }
         if let worst {
@@ -383,8 +383,10 @@ private struct LimitsTile: View {
             }
         } else {
             TileRow(kind: .limits) {
-                Small(limits.claude.expired ? L("Claude: accedi", "Claude: sign in") : limits.codex.expired ? L("Codex: accedi", "Codex: sign in")
-                      : limits.claude.problem ?? L("Lettura…", "Reading…"))
+                let on = AIService.allCases.filter { limits.outcomes[$0] != nil }
+                Small(on.isEmpty ? L("Da attivare in Sviluppo", "Turn on in Develop")
+                      : on.first { limits.outcomes[$0]?.expired == true }.map { L("\($0.name): accedi", "\($0.name): sign in") }
+                      ?? on.compactMap { limits.outcomes[$0]?.problem }.first ?? L("Lettura…", "Reading…"))
             }
         }
     }

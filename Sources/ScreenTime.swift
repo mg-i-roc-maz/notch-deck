@@ -183,7 +183,9 @@ final class ScreenTime: ObservableObject {
 
     private func save() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(usage).write(to: folder.appendingPathComponent("\(day).json"), options: .atomic)
+        do { try JSONEncoder().encode(usage).write(to: folder.appendingPathComponent("\(day).json"), options: .atomic) } catch {
+            Log.failed(.storage, "Screen time not saved", error)
+        }
     }
 }
 

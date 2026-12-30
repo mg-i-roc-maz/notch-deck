@@ -473,7 +473,7 @@ private struct LookPicker: View {
             ForEach(Glow.allCases, id: \.self) { glow in
                 Button { dashboard.current.glow = glow } label: {
                     HStack(spacing: 7) {
-                        SkyView(daylight: weather.daylight, glow: glow)
+                        SkyView(daylight: weather.light, glow: glow)
                             .frame(width: 58, height: 30)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(glow == chosen ? Color.blue : Color.white.opacity(0.2), lineWidth: glow == chosen ? 2 : 1))

@@ -232,6 +232,7 @@ final class Notes: ObservableObject {
 
     private func fail(_ failure: NotesProblem?) {
         problem = failure ?? .noAnswer
+        Log.failed(.sync, "Notes not synced")
         syncing = false
         if again { sync() }
     }

@@ -24,7 +24,7 @@ final class Model: ObservableObject {
     }
     /// The quick note is not here: the panel stays open while its field is focused, and what was written is there on return.
     /// Keeps the panel open while a task, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
-    var keepOpen: Bool { writingTodo || pull.on || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || (capture.open && !capture.text.isEmpty) }
+    var keepOpen: Bool { writingTodo || pull.on || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || hosts.busy || hosts.flushing || (capture.open && !capture.text.isEmpty) }
 
     let settings = Settings()
     let capture = Capture()
@@ -37,7 +37,7 @@ final class Model: ObservableObject {
     let shelf = Shelf()
     let terminals = Terminals()
     let hosts = Hosts()
-    let limits = Limits()
+    lazy var limits = Limits(settings: settings)
     let vpn = VPN()
     let updater = Updater()
     let dashboard = Dashboard()
@@ -127,8 +127,7 @@ final class Model: ObservableObject {
             let slots = dashboard.current.slots
             agenda.refresh(reminders: needsReminders)
             system.refresh()
-            // Sunrise and sunset colour the dashboard even without the tile, but only the tile asks where the Mac is.
-            weather.refresh(asking: slots.contains(.weather))
+            if slots.contains(.weather) { weather.refresh() } else { weather.refreshSky() }
             if slots.contains(.nowPlaying) { media.refresh() }
             if slots.contains(.mail) { mail.refresh() }
             if slots.contains(.limits) { limits.refresh() }

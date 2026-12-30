@@ -160,6 +160,7 @@ final class Agenda: ObservableObject {
             else { store.requestFullAccessToReminders(completion: done) }
             return false
         default:
+            if !(isEvent ? eventsDenied : remindersDenied) { Log.failed(.permission, "Access denied", isEvent ? "Calendar" : "Reminders") }
             if isEvent { eventsDenied = true } else { remindersDenied = true }
             return false
         }

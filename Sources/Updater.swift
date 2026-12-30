@@ -62,6 +62,7 @@ final class Updater: ObservableObject {
                     status = manual ? .upToDate : .idle
                 }
             } catch {
+                Log.failed(.update, "Update check failed", error)
                 status = manual ? .failed(L("Controllo non riuscito", "Update check failed")) : .idle
             }
         }
@@ -101,6 +102,7 @@ final class Updater: ObservableObject {
                 try await Task.detached { try Self.replace(target, with: file, version: release.version) }.value
                 try Self.relaunch(target)
             } catch {
+                Log.failed(.update, "Update not installed", error)
                 status = .failed(L("Installazione non riuscita: scarica a mano", "Install failed: download manually"))
                 NSWorkspace.shared.open(Self.releasesPage)
             }

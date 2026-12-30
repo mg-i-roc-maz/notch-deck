@@ -61,26 +61,42 @@ final class Clipboard: ObservableObject {
     /// Opened with the shortcut: choosing an entry closes the panel.
     private(set) var fromShortcut = false
 
-    let store = ClipStore(folder: supportFolder.appendingPathComponent("NotchDeck/Clipboard"))
+    let store: ClipStore
     private let settings: Settings
-    private let board = NSPasteboard.general
+    private let board: NSPasteboard
+    private let front: () -> String?
+    /// The app in front at the turn before: whoever copies and changes app at once is still found.
+    private var before: String?
     private var seen: Int
+    private var wasOff = false
+    private var nextTrim = Date.distantPast
+    private var clears = 0
     private var timer: Timer?
     private var limitWatch: AnyCancellable?
     private var fading: Task<Void, Never>?
 
-    init(settings: Settings) {
+    init(settings: Settings, folder: URL = supportFolder.appendingPathComponent("NotchDeck/Clipboard"), board: NSPasteboard = .general,
+         front: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) {
         self.settings = settings
-        history = ClipHistory(store.load(), limit: settings.clipLimit)
+        self.board = board
+        self.front = front
+        let store = ClipStore(folder: folder)
+        self.store = store
+        history = ClipHistory(store.load().map { clip in
+            var clip = clip
+            if clip.bytes == nil { clip.bytes = store.size(clip.id) }
+            return clip
+        }, limit: settings.clipLimit)
         seen = board.changeCount
         fileProblem = store.problem
         store.onSave = { [weak self] problem in
             MainActor.assumeIsolated { if self?.fileProblem != problem { self?.fileProblem = problem } }
         }
-        limitWatch = settings.$clipLimit.dropFirst().sink { [weak self] limit in
+        // The first time at once: what expired while the app was closed goes now.
+        limitWatch = settings.$clipLimit.combineLatest(settings.$clipDays, settings.$clipMegabytes).sink { [weak self] limit, days, megabytes in
             guard let self else { return }
-            let dropped = history.setLimit(limit)
-            store.save(history.clips, dropping: dropped)
+            let dropped = history.setLimit(limit, days: days, bytes: megabytes * 1_000_000)
+            if !dropped.isEmpty { store.save(history.clips, dropping: dropped) }
         }
         // macOS does not announce a copy: comparing a counter twice a second is the only way, and costs next to nothing.
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -102,19 +118,35 @@ final class Clipboard: ObservableObject {
 
     // MARK: Watching
 
-    private func check() {
+    func check(at now: Date = Date()) {
+        if now >= nextTrim {
+            nextTrim = now.addingTimeInterval(60)
+            let dropped = history.trim(at: now)
+            if !dropped.isEmpty { store.save(history.clips, dropping: dropped) }
+        }
+        if let end = settings.clipPauseEnd, now >= end { settings.resumeClips() }
+        let apps = [front(), before]
+        before = apps[0]
+        // What is copied while paused or turned off is skipped for good, not picked up later: the first turn after it still skips.
+        let off = !settings.isOn(.clipboard) || settings.clipOff
+        if off || wasOff {
+            wasOff = off
+            seen = board.changeCount
+            return
+        }
         guard board.changeCount != seen else { return }
         // Emptied, with the new content still on its way: look again at the next turn.
         guard let types = board.types, !types.isEmpty else { return }
         seen = board.changeCount
-        // What is copied while paused or turned off is skipped for good, not picked up later.
-        guard settings.isOn(.clipboard), !settings.clipPaused, !ClipHistory.isPrivate(types.map(\.rawValue)) else { return }
+        guard !ClipHistory.isPrivate(types.map(\.rawValue)) else { return }
+        // Some apps write their own name on the copy (nspasteboard.org).
+        let sources = apps + [board.string(forType: .init("org.nspasteboard.source"))]
+        guard !sources.contains(where: { $0.map(settings.clipExcluded.contains) ?? false }) else { return }
         refreshAccess()
-        read(types)
+        read(types, from: apps[0])
     }
 
-    private func read(_ types: [NSPasteboard.PasteboardType]) {
-        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    private func read(_ types: [NSPasteboard.PasteboardType], from app: String?) {
         // Files first: Finder also adds their names as text and their icon as an image.
         if types.contains(.fileURL), let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             let data = Data(urls.map(\.path).joined(separator: "\n").utf8)
@@ -128,10 +160,13 @@ final class Clipboard: ObservableObject {
             }
             add(.text, text: String(text.prefix(ClipHistory.textLimit)), digest: data, count: text.count, app: app, content: content)
         } else if let image = board.data(forType: .png) ?? board.data(forType: .tiff) {
+            let clears = clears
             Task { [weak self] in
                 // Screenshots arrive as uncompressed TIFF, tens of megabytes each: kept as PNG.
                 guard let (png, width, height) = await Task.detached(operation: { Self.png(image) }).value else { return }
-                self?.add(.image, text: "\(width)×\(height)", digest: png, count: png.count, app: app, content: [NSPasteboard.PasteboardType.png.rawValue: png])
+                // Cleared or turned off meanwhile: it must not come back.
+                guard let self, self.clears == clears, settings.isOn(.clipboard) else { return }
+                add(.image, text: "\(width)×\(height)", digest: png, count: png.count, app: app, content: [NSPasteboard.PasteboardType.png.rawValue: png])
             }
         }
     }
@@ -143,7 +178,8 @@ final class Clipboard: ObservableObject {
     }
 
     private func add(_ kind: ClipKind, text: String, digest: Data, count: Int, app: String?, content: [String: Data]) {
-        let clip = Clip(kind: kind, text: text, digest: Clip.digest(digest), app: app, count: count)
+        let clip = Clip(kind: kind, text: text, digest: Clip.digest(digest), app: app, count: count,
+                        bytes: content.values.reduce(0) { $0 + $1.count })
         let dropped = history.add(clip)
         store.save(history.clips, adding: content, for: clip.id, dropping: dropped)
     }
@@ -255,6 +291,7 @@ final class Clipboard: ObservableObject {
     }
 
     func clear() {
+        clears += 1
         let dropped = history.clear()
         selected = nil
         store.save(history.clips, dropping: dropped)
@@ -303,9 +340,20 @@ struct ClipboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             ModuleHeader(title: Module.clipboard.title, detail: L("\(clipboard.history.clips.count) elementi", "\(clipboard.history.clips.count) items")) {
                 search
-                IconButton(symbol: settings.clipPaused ? "play.fill" : "pause.fill",
-                           help: settings.clipPaused ? L("Riprendi a registrare", "Resume recording") : L("Metti in pausa", "Pause recording")) {
-                    settings.clipPaused.toggle()
+                if settings.clipOff {
+                    IconButton(symbol: "play.fill", help: L("Riprendi a registrare", "Resume recording")) { settings.resumeClips() }
+                } else {
+                    Menu {
+                        ForEach([5, 15, 60], id: \.self) { minutes in
+                            Button(L("Per \(minutes) minuti", "For \(minutes) minutes")) { settings.clipPauseEnd = Date().addingTimeInterval(Double(minutes) * 60) }
+                        }
+                        Button(L("Finché non riprendo", "Until I resume")) { settings.clipPaused = true }
+                    } label: {
+                        Image(systemName: "pause.fill").font(.system(size: 12, weight: .semibold))
+                            .frame(width: 26, height: 26).background(Color.white.opacity(0.1), in: Circle())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help(L("Metti in pausa", "Pause recording")).accessibilityLabel(L("Metti in pausa", "Pause recording"))
                 }
                 IconButton(symbol: "trash", help: L("Svuota la cronologia", "Clear the history")) { clipboard.clearing = true }
                     .disabled(!clipboard.history.clips.contains { !$0.pinned })
@@ -392,7 +440,7 @@ struct ClipboardView: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
-                        ClipRow(clip: clip, index: index, selected: clip.id == current.id, confirmed: clip.id == clipboard.confirmed,
+                        ClipRow(clip: clip, settings: settings, index: index, selected: clip.id == current.id, confirmed: clip.id == clipboard.confirmed,
                                 clipboard: clipboard, color: color)
                             .onHover { inside in
                                 if inside, NSEvent.mouseLocation != pointer { clipboard.selected = clip.id }
@@ -437,11 +485,11 @@ struct ClipboardView: View {
                     }
                 }
             }
-        } else if settings.clipPaused {
+        } else if settings.clipOff {
             BannerSlot(key: "paused") {
-                BannerCard(icon: "pause.fill", color: color, dashed: true, title: L("In pausa", "Paused"),
+                BannerCard(icon: "pause.fill", color: color, dashed: true, title: settings.clipPauseEnd.map { L("In pausa fino alle \(timeText($0))", "Paused until \(timeText($0))") } ?? L("In pausa", "Paused"),
                            detail: L("Quello che copi adesso non viene registrato", "What you copy now is not recorded")) {
-                    Chip(title: L("Riprendi", "Resume"), color: color.opacity(0.35)) { settings.clipPaused = false }
+                    Chip(title: L("Riprendi", "Resume"), color: color.opacity(0.35)) { settings.resumeClips() }
                 }
             }
         } else if let current {
@@ -465,6 +513,7 @@ struct ClipboardView: View {
 /// An entry of the list: the app it came from, its first line, and the key that picks it.
 private struct ClipRow: View {
     let clip: Clip
+    let settings: Settings
     let index: Int
     let selected: Bool
     let confirmed: Bool
@@ -506,6 +555,9 @@ private struct ClipRow: View {
             if clip.kind == .text { Button(L("Copia senza formattazione", "Copy without formatting")) { clipboard.choose(clip, plain: true) } }
             Button(clip.pinned ? L("Togli dai fissati", "Unpin") : L("Fissa in alto", "Pin to the top")) { clipboard.togglePin(clip) }
             Divider()
+            if let id = clip.app, let app = SourceApp.find(id), !settings.clipExcluded.contains(id) {
+                Button(L("Non registrare più da \(app.name)", "Stop recording from \(app.name)")) { settings.clipExcluded.append(id) }
+            }
             Button(L("Elimina", "Delete"), role: .destructive) { clipboard.delete(clip) }
         }
     }
@@ -597,6 +649,45 @@ private struct ClipImage: View {
 
 struct ClipboardSettings: View {
     @ObservedObject var settings: Settings
+    @ObservedObject var clipboard: Clipboard
+
+    private func size(_ clips: [Clip]) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clips.reduce(0) { $0 + ($1.bytes ?? 0) }), countStyle: .file)
+    }
+
+    private func choice(_ title: String, _ value: Binding<Int>, _ options: [Int], _ name: @escaping (Int) -> String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Picker("", selection: value) { ForEach(options, id: \.self) { Text(name($0)).tag($0) } }
+                .labelsHidden().frame(width: 130, alignment: .trailing).accessibilityLabel(title)
+        }
+    }
+
+    @ViewBuilder private var exclusions: some View {
+        HStack {
+            Text(L("App da non registrare", "Apps not recorded"))
+            Spacer()
+            Menu(L("Aggiungi un'app aperta", "Add an open app")) {
+                let open = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+                ForEach(open, id: \.processIdentifier) { app in
+                    if let id = app.bundleIdentifier, !settings.clipExcluded.contains(id) {
+                        Button(app.localizedName ?? id) { settings.clipExcluded.append(id) }
+                    }
+                }
+            }
+            .fixedSize()
+        }
+        ForEach(settings.clipExcluded, id: \.self) { id in
+            let name = SourceApp.find(id)?.name ?? id
+            HStack {
+                Muted(name)
+                Spacer()
+                Button(L("Togli", "Remove")) { settings.clipExcluded.removeAll { $0 == id } }
+                    .controlSize(.small).accessibilityLabel(L("Togli \(name)", "Remove \(name)"))
+            }
+        }
+    }
 
     var body: some View {
         Card(title: Module.clipboard.title, icon: Module.clipboard.icon) {
@@ -606,9 +697,19 @@ struct ClipboardSettings: View {
                 Picker("", selection: $settings.clipLimit) {
                     ForEach([50, 100, 200, 500], id: \.self) { Text("\($0)").tag($0) }
                 }
-                .labelsHidden().frame(width: 90)
+                .labelsHidden().frame(width: 90, alignment: .trailing)
                 .accessibilityLabel(L("Elementi da ricordare", "Entries to remember"))
             }
+            choice(L("Elimina dopo", "Delete after"), $settings.clipDays, [0, 1, 7, 30, 90]) {
+                $0 == 0 ? L("Mai", "Never") : $0 == 1 ? L("1 giorno", "1 day") : L("\($0) giorni", "\($0) days")
+            }
+            choice(L("Spazio massimo", "Most space used"), $settings.clipMegabytes, [0, 100, 250, 500, 1000]) {
+                $0 == 0 ? L("Nessun limite", "No limit") : $0 == 1000 ? "1 GB" : "\($0) MB"
+            }
+            let clips = clipboard.history.clips, pinned = clips.filter(\.pinned)
+            Muted(L("Spazio usato: \(size(clips)), di cui \(size(pinned)) fissati. Gli elementi fissati restano sempre e non contano nei limiti.",
+                    "Space used: \(size(clips)), \(size(pinned)) of it pinned. Pinned entries always stay and do not count in the limits."))
+            exclusions
             Toggle(L("Incolla subito nell'app in uso", "Paste right away in the app in use"), isOn: Binding(get: { settings.clipPaste }, set: { on in
                 settings.clipPaste = on
                 // macOS lets an app press ⌘V only with the Accessibility permission: this shows its prompt.

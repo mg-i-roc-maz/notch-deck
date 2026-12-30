@@ -25,7 +25,7 @@ struct DevTile: View {
                 }
                 .help(vpn.problem ?? "")
             } else if let first = profiles.first {
-                TileRow(kind: .dev, title: "Hosts \(first.name)") { TileSwitch(on: first.active, name: first.name, ink: ink) { hosts.toggle(first) } }
+                TileRow(kind: .dev, title: "Hosts \(first.name)") { TileSwitch(on: first.active, name: first.name, ink: ink) { hosts.toggle(first) }.disabled(hosts.busy) }
                     .help(hosts.problem ?? "")
             } else {
                 TileRow(kind: .dev) { Glance(value: "\(busy.count)", note: L(busy.count == 1 ? "comando" : "comandi", busy.count == 1 ? "command" : "commands")) }
@@ -119,7 +119,7 @@ struct DevTile: View {
     private func host(_ item: HostProfile, note: Bool = true) -> some View {
         row(item.name, faint: !item.active) {
             if note { Text("Hosts").font(.system(size: 11)).foregroundStyle(.white.opacity(0.85)) }
-            TileSwitch(on: item.active, name: "Hosts \(item.name)", ink: ink) { hosts.toggle(item) }
+            TileSwitch(on: item.active, name: "Hosts \(item.name)", ink: ink) { hosts.toggle(item) }.disabled(hosts.busy)
         }
     }
 

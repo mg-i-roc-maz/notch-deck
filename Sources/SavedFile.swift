@@ -50,9 +50,11 @@ final class SavedFile<Value: Codable> {
         }
         if let value = (try? Data(contentsOf: copy)).flatMap(Self.decode) {
             problem = .recovered(kept)
+            Log.failed(.storage, "File damaged, second copy used")
             return .recovered(value)
         }
         problem = .lost(kept)
+        Log.failed(.storage, "File damaged, no copy")
         return .lost
     }
 
@@ -69,6 +71,7 @@ final class SavedFile<Value: Codable> {
             return true
         } catch {
             problem = .unsaved(error.localizedDescription)
+            Log.failed(.storage, "File not saved", error)
             return false
         }
     }

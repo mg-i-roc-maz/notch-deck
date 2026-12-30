@@ -278,7 +278,7 @@ final class Health: ObservableObject {
         change(&day)
         history[dayKey()] = day
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(history).write(to: file, options: .atomic)
+        do { try JSONEncoder().encode(history).write(to: file, options: .atomic) } catch { Log.failed(.storage, "Health history not saved", error) }
     }
 }
 

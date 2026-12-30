@@ -198,6 +198,8 @@ final class Hosts: ObservableObject {
     /// The last action that worked, shown for a moment.
     @Published private(set) var notice: String?
     @Published private(set) var flushing = false
+    /// The administrator process is changing /etc/hosts.
+    @Published private(set) var busy = false
     @Published var editing: HostsEdit?
     /// Something typed in the editor: the panel stays open until it is saved or cancelled.
     var draft = false
@@ -230,16 +232,24 @@ final class Hosts: ObservableObject {
     }
 
     func toggle(_ profile: HostProfile) {
+        guard !busy else { return }
         lastUsed = profile.id
         UserDefaults.standard.set(profile.id, forKey: "hostsLastUsed")
         problem = nil
         refresh()
-        do {
-            try write(profiles.filter { $0.id == profile.id ? !profile.active : $0.active })
-        } catch {
-            problem = error.localizedDescription
+        Task { @MainActor in
+            do {
+                try await write(profiles.filter { $0.id == profile.id ? !profile.active : $0.active })
+            } catch {
+                problem = error.localizedDescription
+            }
+            refresh()
         }
-        refresh()
+    }
+
+    /// The administrator process is waited for in the background: meanwhile nothing else may change the same files.
+    private func checkFree() throws {
+        if busy { throw HostsFile.Failure(L("Un'altra modifica al file hosts è in corso", "Another change to the hosts file is in progress")) }
     }
 
     /// The lines of /etc/hosts outside the HostsSwap block; nil if they cannot be read.
@@ -252,7 +262,8 @@ final class Hosts: ObservableObject {
 
     /// Rewrites /etc/hosts with these profiles in the HostsSwap block, with a backup and a change check.
     /// - system: new text for the lines outside the block; nil keeps them.
-    private func write(_ wanted: [HostProfile], system: String? = nil) throws {
+    private func write(_ wanted: [HostProfile], system: String? = nil) async throws {
+        try checkFree()
         let disk = hostsData()
         guard let base = systemLines() else {
             throw HostsFile.Failure(L("Non riesco a leggere /etc/hosts o il blocco HostsSwap è danneggiato.",
@@ -263,17 +274,20 @@ final class Hosts: ObservableObject {
             HostsComposer.Section(name: $0.name, content: $0.content)
         })
         NSApp.activate(ignoringOtherApps: true)
+        busy = true
+        defer { busy = false }
         do {
-            try helper.writeHosts(content, expected: disk)
+            let helper = self.helper
+            try await Task.detached { try helper.writeHosts(content, expected: disk) }.value
         } catch {
-            // The file can be written even when a later step fails: that is a warning, not a failure.
+            // The file can be written even when a later step fails, or the answer never comes: that is a warning, not a failure.
             guard hostsData() == Data(content.utf8) else { throw error }
             problem = error.localizedDescription
         }
     }
 
     /// Replaces the lines outside the block. `original` is the text the editor started from.
-    func saveSystem(_ text: String, original: String) throws {
+    func saveSystem(_ text: String, original: String) async throws {
         problem = nil
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw HostsFile.Failure(L("Il file hosts non può restare vuoto", "The hosts file cannot be left empty"))
@@ -290,50 +304,51 @@ final class Hosts: ObservableObject {
             let names = lost.sorted().joined(separator: ", ")
             throw HostsFile.Failure(L("Profili attivi assenti dall'elenco di HostsSwap: \(names)", "Active profiles missing from HostsSwap's list: \(names)"))
         }
-        try write(profiles.filter(\.active), system: text)
+        try await write(profiles.filter(\.active), system: text)
         done(L("File hosts salvato", "Hosts file saved"))
     }
 
     /// Saves a profile (nil id: a new one); if it is on, /etc/hosts follows.
-    func saveProfile(_ id: String?, name: String, content: String) throws {
+    func saveProfile(_ id: String?, name: String, content: String) async throws {
         problem = nil
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw HostsFile.Failure(L("Dai un nome al profilo", "Give the profile a name")) }
         try HostsFile.check(content, name: name)
         let key = id ?? UUID().uuidString
-        try change({ try HostsFile.saving(id: key, name: name, content: content, in: $0) }, touching: key) { active in
+        try await change({ try HostsFile.saving(id: key, name: name, content: content, in: $0) }, touching: key) { active in
             active.map { $0.id == key ? HostProfile(id: key, name: name, content: content, active: true) : $0 }
         }
         done(L("Profilo \(name) salvato", "Profile \(name) saved"))
     }
 
-    func deleteProfile(_ profile: HostProfile) throws {
+    func deleteProfile(_ profile: HostProfile) async throws {
         problem = nil
-        try change({ try HostsFile.deleting(id: profile.id, in: $0) }, touching: profile.id) { active in
+        try await change({ try HostsFile.deleting(id: profile.id, in: $0) }, touching: profile.id) { active in
             active.filter { $0.id != profile.id }
         }
         done(L("Profilo \(profile.name) eliminato", "Profile \(profile.name) deleted"))
     }
 
     /// Adds one line to the system lines (nil) or to a profile.
-    func addEntry(address: String, names: String, to id: String?) throws {
+    func addEntry(address: String, names: String, to id: String?) async throws {
         if let id {
             refresh()
             guard let profile = profiles.first(where: { $0.id == id }) else {
                 throw HostsFile.Failure(L("Profilo non trovato", "Profile not found"))
             }
-            try saveProfile(id, name: profile.name, content: HostsFile.adding(address: address, names: names, to: profile.content))
+            try await saveProfile(id, name: profile.name, content: HostsFile.adding(address: address, names: names, to: profile.content))
         } else {
             guard let base = systemLines() else {
                 throw HostsFile.Failure(L("Non riesco a leggere /etc/hosts", "Cannot read /etc/hosts"))
             }
-            try saveSystem(HostsFile.adding(address: address, names: names, to: base), original: base)
+            try await saveSystem(HostsFile.adding(address: address, names: names, to: base), original: base)
         }
         done(L("Voce aggiunta", "Entry added"))
     }
 
     /// Changes profiles.json and, if the profile is on, /etc/hosts; the first is put back if the second fails.
-    private func change(_ edit: (Data?) throws -> Data, touching id: String, active: ([HostProfile]) -> [HostProfile]) throws {
+    private func change(_ edit: (Data?) throws -> Data, touching id: String, active: ([HostProfile]) -> [HostProfile]) async throws {
+        try checkFree()
         // HostsSwap reads its profiles only at launch, and would write its own copy over this change.
         guard !hostsSwapRunning else {
             throw HostsFile.Failure(L("HostsSwap è aperto e annullerebbe la modifica: chiudilo e riprova", "HostsSwap is open and would undo the change: quit it and try again"))
@@ -348,7 +363,7 @@ final class Hosts: ObservableObject {
         defer { refresh() }
         guard on.contains(where: { $0.id == id }) else { return }
         do {
-            try write(active(on))
+            try await write(active(on))
         } catch {
             if let old { try? old.write(to: store, options: .atomic) }
             throw error
@@ -366,14 +381,7 @@ final class Hosts: ObservableObject {
     func flushDNS() {
         guard !flushing else { return }
         problem = nil
-        do {
-            // The password prompt has to come from the main thread.
-            NSApp.activate(ignoringOtherApps: true)
-            try helper.start()
-        } catch {
-            problem = error.localizedDescription
-            return
-        }
+        NSApp.activate(ignoringOtherApps: true)
         flushing = true
         let helper = self.helper
         Task { @MainActor in
