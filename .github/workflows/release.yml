@@ -29,5 +29,10 @@ jobs:
             echo "::error file=build.sh::$tag is already released: raise VERSION in build.sh and merge again."
             exit 1
           fi
+          {
+            bash notes.sh "${tag#v}"
+            echo
+            echo "For Apple Silicon Macs, macOS 14+. See the README to install."
+          } > notes.md
           gh release create "$tag" NotchDeck-arm64.zip --target "$GITHUB_SHA" \
-            --title "NotchDeck ${tag#v}" --notes "For Apple Silicon Macs, macOS 14+. See the README to install."
+            --title "NotchDeck ${tag#v}" --notes-file notes.md

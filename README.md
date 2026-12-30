@@ -3,6 +3,8 @@
 A macOS panel that drops down from the notch when the pointer rests on it, and closes when the pointer leaves.
 On screens without a notch, touch the top edge at the centre. Italian or English, following the system.
 
+What is new in each version is in [CHANGELOG.md](CHANGELOG.md) (in Italian).
+
 ## What is inside
 
 The NotchDeck icon in the menu bar holds Open at login, updates and Quit. Next to it appears what is going on: a focus session, a guided break, a VPN connecting, an update or the sleep timer with the time left, and the connected VPNs. When there is more than one they take turns, sliding up every few seconds; the menu lists them all.
