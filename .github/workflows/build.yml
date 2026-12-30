@@ -1,7 +1,7 @@
 name: Build
 
 # Compiles every pull request on an Apple Silicon Mac, before it reaches main and the release,
-# and checks that its version has not been released yet and is in CHANGELOG.md. Then starts the app on the oldest and on the current macOS.
+# and checks that its version has not been released yet and is in CHANGELOG.md. Then starts the app on the oldest macOS GitHub still offers and on the current one.
 on:
   pull_request:
     paths: ['Sources/**', 'Resources/**', 'Tests/**', 'build.sh', 'test.sh', 'notes.sh', 'CHANGELOG.md', '.github/workflows/build.yml']
@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-26]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/download-artifact@v4
