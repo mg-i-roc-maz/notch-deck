@@ -9,7 +9,11 @@ func testSkySources() async {
     final class Place: Locating {
         var here: Position.Here?
         var asked = 0, reading = false
-        func current() -> Position.Here? { asked += 1; reading = true; return here }
+        var unasked = false
+        func current(ask: Bool) -> Position.Here? {
+            guard ask || !unasked else { return nil }
+            asked += 1; reading = true; return here
+        }
         func stop() { reading = false }
     }
     let settings = Settings(), place = Place()

@@ -28,6 +28,16 @@ final class Weather: ObservableObject {
     private var request = 0
 
     private let position: Locating
+    /// Asked for from the tile: until then, or a choice in Settings, macOS is not made to ask.
+    private var wantsPlace = false
+    /// The tile shows the time zone's city, and can offer the place of this Mac.
+    var offersPlace: Bool { position.unasked && settings.city.trimmingCharacters(in: .whitespaces).isEmpty && !wantsPlace }
+
+    func usePlace() {
+        wantsPlace = true
+        refresh()
+        objectWillChange.send()
+    }
 
     init(settings: Settings, position: Locating? = nil, fetch: @escaping (URL) async -> [String: Any]? = Weather.json) {
         self.settings = settings
@@ -52,7 +62,7 @@ final class Weather: ObservableObject {
     func refresh(for sky: SkySource? = nil, at time: Date = Date()) {
         var city = sky == .location ? "" : settings.city.trimmingCharacters(in: .whitespaces)
         var here: Position.Here?
-        if city.isEmpty, sky != .city { here = position.current() } else { position.stop() }
+        if city.isEmpty, sky != .city { here = position.current(ask: wantsPlace || sky == .location) } else { position.stop() }
         if city.isEmpty { city = TimeZone.current.identifier.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "" }
         let key = here?.key ?? city
         guard !key.isEmpty else { now = nil; return }
@@ -171,8 +181,11 @@ final class Weather: ObservableObject {
 
 @MainActor
 protocol Locating {
+    /// macOS has never asked for the location.
+    var unasked: Bool { get }
     /// Starts reading the location; nil until one arrives, or for good if access is refused.
-    func current() -> Position.Here?
+    /// - ask: false reads it only if macOS already allows it.
+    func current(ask: Bool) -> Position.Here?
     func stop()
 }
 
@@ -198,8 +211,10 @@ final class Position: NSObject, CLLocationManagerDelegate, Locating {
         manager.stopUpdatingLocation()
     }
 
-    func current() -> Here? {
-        if !started {
+    var unasked: Bool { manager.authorizationStatus == .notDetermined }
+
+    func current(ask: Bool) -> Here? {
+        if !started, ask || !unasked {
             started = true
             manager.requestWhenInUseAuthorization()
             manager.startUpdatingLocation()

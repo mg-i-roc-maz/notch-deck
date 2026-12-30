@@ -103,6 +103,27 @@ private func store(_ key: String, _ value: Any) { UserDefaults.standard.set(valu
 
 @MainActor
 final class Settings: ObservableObject {
+    /// A new user who has not been through the introduction: nothing is copied into the history, and no permission is asked for.
+    @Published private(set) var firstRun: Bool
+
+    init(firstRun: Bool = false) { self.firstRun = firstRun }
+
+    func endFirstRun() {
+        firstRun = false
+        store(Settings.introKey, false)
+    }
+
+    nonisolated private static let introKey = "introPending"
+
+    /// Whoever comes from an earlier version has at least one of these. Decided once, before anything else is saved.
+    nonisolated static func isFirstRun(_ defaults: UserDefaults = .standard, folder: URL = supportFolder.appendingPathComponent("NotchDeck")) -> Bool {
+        if let pending = defaults.object(forKey: introKey) as? Bool { return pending }
+        let new = ["lastUpdateCheck", "dashboardTiles", "module", "tab"].allSatisfy { defaults.object(forKey: $0) == nil }
+            && !FileManager.default.fileExists(atPath: folder.path)
+        defaults.set(new, forKey: introKey)
+        return new
+    }
+
     @Published private(set) var disabled = Set(stored("disabledModules", [String]())) {
         didSet { store("disabledModules", Array(disabled)) }
     }
@@ -204,7 +225,7 @@ final class Settings: ObservableObject {
     @Published var clipPauseEnd: Date? = UserDefaults.standard.object(forKey: "clipPauseEnd") as? Date {
         didSet { UserDefaults.standard.set(clipPauseEnd, forKey: "clipPauseEnd") }
     }
-    var clipOff: Bool { clipPaused || clipPauseEnd != nil }
+    var clipOff: Bool { firstRun || clipPaused || clipPauseEnd != nil }
     func resumeClips() { (clipPaused, clipPauseEnd) = (false, nil) }
     @Published var clipDays: Int = stored("clipDays", 0) { didSet { store("clipDays", clipDays) } }
     @Published var clipMegabytes: Int = stored("clipMegabytes", 0) { didSet { store("clipMegabytes", clipMegabytes) } }
@@ -244,6 +265,7 @@ struct SettingsView: View {
     @ObservedObject var health: Health
     @ObservedObject var mail: Mail
     let clipboard: Clipboard
+    let introduce: () -> Void
 
     var body: some View {
         ScrollView {
@@ -266,6 +288,11 @@ struct SettingsView: View {
                     Muted(settings.sky.note + (dashboard.current.slots.contains(.weather)
                         ? L(" Il riquadro Meteo, in questo profilo, contatta comunque Open-Meteo.", " The Weather tile, in this profile, contacts Open-Meteo anyway.") : ""))
                     LoginToggle()
+                    HStack {
+                        Text(L("Come si apre, scorciatoie e sezioni", "How to open it, shortcuts and sections"))
+                        Spacer()
+                        Chip(title: L("Rivedi l'introduzione", "Show the introduction"), action: introduce)
+                    }
                     Toggle(L("Nascondi le intestazioni dei widget", "Hide widget headers"), isOn: $settings.hideWidgetHeaders)
                     Divider()
                     HStack {

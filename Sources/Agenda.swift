@@ -59,7 +59,7 @@ final class Agenda: ObservableObject {
 
     init() {
         NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload(ask: false) }
+            MainActor.assumeIsolated { self?.reload() }
         }
     }
 
@@ -76,21 +76,33 @@ final class Agenda: ObservableObject {
         return events.contains { !$0.allDay && ($0.start ?? now) <= now && ($0.end ?? now) > now }
     }
 
-    func refresh(ask: Bool = true, reminders: Bool = true) {
-        let (events, reminders) = (stale(.event), reminders && stale(.reminder))
+    /// macOS has never asked for this access.
+    func unasked(_ type: EKEntityType) -> Bool { EKEventStore.authorizationStatus(for: type) == .notDetermined }
+
+    /// A button that asks for the access, for where asking by itself would come out of nowhere.
+    func ask(_ type: EKEntityType) {
+        if type == .event { askedEvents = false } else { askedReminders = false }
+        reload(ask: [type], events: type == .event, reminders: type == .reminder)
+    }
+
+    /// - ask: what macOS may ask for now, because the section on screen is about it.
+    func refresh(ask: Set<EKEntityType> = [], reminders: Bool = true) {
+        // An access not asked for yet does not wait for the next turn.
+        func due(_ type: EKEntityType) -> Bool { stale(type) || (ask.contains(type) && unasked(type)) }
+        let (events, reminders) = (due(.event), reminders && due(.reminder))
         if events || reminders { reload(ask: ask, events: events, reminders: reminders) }
     }
 
     func stale(_ type: EKEntityType) -> Bool { Date().timeIntervalSince(lastRead[type] ?? .distantPast) > 30 }
 
-    func reload(ask: Bool = true, events: Bool = true, reminders: Bool = true) {
+    func reload(ask: Set<EKEntityType> = [], events: Bool = true, reminders: Bool = true) {
         if events {
             lastRead[.event] = Date()
-            if access(.event, ask: ask) { self.events = self.events(from: Calendar.current.startOfDay(for: Date()), days: 42) }
+            if access(.event, ask: ask.contains(.event)) { self.events = self.events(from: Calendar.current.startOfDay(for: Date()), days: 42) }
         }
         if reminders {
             lastRead[.reminder] = Date()
-            if access(.reminder, ask: ask) { Task { await readReminders() } }
+            if access(.reminder, ask: ask.contains(.reminder)) { Task { await readReminders() } }
         }
     }
 
@@ -98,14 +110,14 @@ final class Agenda: ObservableObject {
     func setHidden(_ id: String, _ hidden: Bool) {
         hiddenCalendars = hidden ? Array(Set(hiddenCalendars + [id])) : hiddenCalendars.filter { $0 != id }
         UserDefaults.standard.set(hiddenCalendars, forKey: "hiddenCalendars")
-        reload(ask: false, reminders: false)
+        reload(reminders: false)
     }
 
     /// Follows the profile: rereads events at once when its account changes.
     func setAccount(_ account: String?) {
         guard account != self.account else { return }
         self.account = account
-        reload(ask: false, reminders: false)
+        reload(reminders: false)
     }
 
     func events(from start: Date, days: Int) -> [Item] {
@@ -153,7 +165,7 @@ final class Agenda: ObservableObject {
                 Task { @MainActor in
                     // A store created before access was granted keeps returning nothing.
                     self?.store = EKEventStore()
-                    self?.reload(ask: true, events: isEvent, reminders: !isEvent)
+                    self?.reload(events: isEvent, reminders: !isEvent)
                 }
             }
             if isEvent { store.requestFullAccessToEvents(completion: done) }

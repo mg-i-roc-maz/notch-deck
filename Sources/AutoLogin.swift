@@ -62,10 +62,14 @@ struct Login: Codable {
         return .done
     }
 
-    static func remove(_ name: String) async -> Access {
-        guard await confirm(L("rimuovere l'accesso di \(name)", "remove the login of \(name)")) else { return .cancelled }
+    /// Without a Mac password there is nothing to confirm with, and a login left unprotected must still be removable.
+    static func remove(_ name: String, secured: Bool = passwordSet, confirm: (String) async -> Bool = confirm,
+                       delete: (String) -> OSStatus = { SecItemDelete(query($0) as CFDictionary) }) async -> Access {
+        if secured {
+            guard await confirm(L("rimuovere l'accesso di \(name)", "remove the login of \(name)")) else { return .cancelled }
+        }
         // Still in the Keychain: keep it in the list, or nobody would know it is there.
-        guard [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query(name) as CFDictionary)) else { return .unreadable }
+        guard [errSecSuccess, errSecItemNotFound].contains(delete(name)) else { return .unreadable }
         UserDefaults.standard.set(configured.filter { $0 != name }, forKey: listKey)
         return .done
     }

@@ -337,7 +337,7 @@ struct CalendarWindow: View {
             .frame(minWidth: 300)
         }
         .frame(minWidth: 760, minHeight: 480)
-        .onAppear { agenda.refresh() }
+        .onAppear { agenda.refresh(ask: [.event]) }
     }
 
     private func items(for month: Date) -> [Item] {

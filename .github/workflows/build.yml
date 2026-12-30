@@ -1,10 +1,10 @@
 name: Build
 
 # Compiles every pull request on an Apple Silicon Mac, before it reaches main and the release,
-# and checks that its version has not been released yet.
+# and checks that its version has not been released yet and is in CHANGELOG.md. Then starts the app on the oldest macOS GitHub still offers and on the current one.
 on:
   pull_request:
-    paths: ['Sources/**', 'Resources/**', 'Tests/**', 'build.sh', 'test.sh', '.github/workflows/build.yml']
+    paths: ['Sources/**', 'Resources/**', 'Tests/**', 'build.sh', 'test.sh', 'notes.sh', 'CHANGELOG.md', '.github/workflows/build.yml']
 
 jobs:
   build:
@@ -22,5 +22,36 @@ jobs:
             echo "::error file=build.sh::Version $version is already released: raise VERSION in build.sh."
             exit 1
           fi
+          if ! bash notes.sh "$version" >/dev/null; then
+            echo "::error file=CHANGELOG.md::Version $version is not in CHANGELOG.md: write what is new."
+            exit 1
+          fi
       - name: Build
-        run: bash build.sh
+        run: |
+          bash build.sh
+          ditto -c -k --keepParent build/NotchDeck.app NotchDeck-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: NotchDeck-arm64.zip
+  launch:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - run: |
+          sw_vers
+          ditto -x -k NotchDeck-arm64.zip .
+          NotchDeck.app/Contents/MacOS/NotchDeck &
+          pid=$!
+          sleep 15
+          kill -0 $pid
+          # A clean account: the introduction is waiting.
+          test "$(defaults read it.rocco.notchdeck introPending)" = 1
+          kill $pid

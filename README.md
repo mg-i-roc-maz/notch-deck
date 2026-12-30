@@ -3,6 +3,8 @@
 A macOS panel that drops down from the notch when the pointer rests on it, and closes when the pointer leaves.
 On screens without a notch, touch the top edge at the centre. Italian or English, following the system.
 
+What is new in each version is in [CHANGELOG.md](CHANGELOG.md) (in Italian).
+
 ## What is inside
 
 The NotchDeck icon in the menu bar holds Open at login, updates and Quit. Next to it appears what is going on: a focus session, a guided break, a VPN connecting, an update or the sleep timer with the time left, and the connected VPNs. When there is more than one they take turns, sliding up every few seconds; the menu lists them all.
@@ -47,7 +49,7 @@ Every section shares the look of Health: a banner at the top with what is happen
 
 Claude Code's sign-in goes only to `api.anthropic.com` and Codex's only to `chatgpt.com`, and neither is read before you turn its limits on. Requests follow the system proxy, unless Settings says to try without it first.
 
-The weather, sunrise and sunset come from Open-Meteo, which receives only the city set in Settings, the place macOS lets NotchDeck read, or your time zone's city.
+The weather, sunrise and sunset come from Open-Meteo, which receives only the city set in Settings, the place macOS lets NotchDeck read (asked for only from the arrow in the Weather tile or in Settings), or your time zone's city.
 
 Health and screen time data stay on this Mac, in `~/Library/Application Support/NotchDeck`. So does the clipboard history, not encrypted, in the `Clipboard` folder there: only your user can read it, and Time Machine leaves it out.
 
@@ -56,12 +58,16 @@ After connecting, or if the connection fails, the app deletes the credentials Tu
 
 Switching a hosts profile, changing the hosts file, flushing the DNS cache or switching a wg-quick tunnel asks for an administrator password; the administrator process ends after five minutes without use. wg-quick is refused when it, or its configuration, can be changed without that password: it runs as root, so any program could use it to take over the Mac. With Homebrew this is always the case: use the WireGuard app. Profiles are shared with HostsSwap, which reads them only at launch: quit it before adding, editing or deleting one here (the editor offers to). The previous hosts file is kept in `/etc/hosts.hostsswap.bak`. Failures go to the system log (subsystem `it.rocco.notchdeck`) without personal data, and **Diagnostics** in Settings shows a report to read and copy; nothing is sent. The app checks for updates once a day and installs them on request.
 
+An update is installed only if it is the file GitHub published, is newer, is NotchDeck and runs on this macOS; otherwise the app stays as it is. If the new version does not start, the one before it comes back by itself. Your data is not touched.
+
 ## Install
 
 Apple Silicon, macOS 14+. Download `NotchDeck-arm64.zip` from the latest release, unzip it and move the app to Applications.
 The app is not notarized: the first time, open it from System Settings > Privacy & Security > Open Anyway.
 
-macOS will ask for access to Calendar, Reminders, Location, Notifications (if Health reminders come as notifications), to the Claude Code item in the Keychain and to control Tunnelblick, Terminal, Notes and Mail, and for Accessibility if you turn on Paste right away in the clipboard history. The app is not signed with a stable identity, so after an update macOS may ask again for the Keychain items of automatic VPN login.
+The first time, an introduction shows how to open the panel and lets you choose the sections; it can be skipped, and is in Settings afterwards. Nothing is asked for or recorded in the clipboard history before it ends.
+
+Each permission is asked for when you first use what needs it. macOS will ask for access to Calendar, Reminders, Location, Notifications (if Health reminders come as notifications), to the Claude Code item in the Keychain and to control Tunnelblick, Terminal, Notes and Mail, and for Accessibility if you turn on Paste right away in the clipboard history. The app is not signed with a stable identity, so after an update macOS may ask again for the Keychain items of automatic VPN login.
 
 ## Build
 

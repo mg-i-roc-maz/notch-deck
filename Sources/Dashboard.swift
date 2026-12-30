@@ -226,6 +226,17 @@ final class Dashboard: ObservableObject {
         if currentID != match.id { currentID = match.id }
     }
 
+    /// After the introduction: the ready-made profiles lose the tiles of the sections turned off, down to the fewest a profile can have.
+    func leaveOut(_ off: Set<Module>) {
+        func fits(_ kind: WidgetKind) -> Bool { !(kind.module.map(off.contains) ?? false) }
+        profiles = profiles.map { profile in
+            var copy = profile
+            copy.slots.removeAll { !fits($0) }
+            for kind in WidgetKind.catalog where copy.slots.count < Self.minTiles && fits(kind) && !copy.slots.contains(kind) { copy.slots.append(kind) }
+            return copy
+        }
+    }
+
     func addProfile() {
         let profile = Profile(name: L("Profilo \(profiles.count + 1)", "Profile \(profiles.count + 1)"), slots: Array(Self.usualTiles.prefix(5)))
         profiles.append(profile)
