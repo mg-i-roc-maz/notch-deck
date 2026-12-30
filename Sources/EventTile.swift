@@ -70,7 +70,7 @@ struct EventTile: View {
         }
         .overlay(alignment: .topTrailing) {
             if !dashboard.editing, !short {
-                SizeBar(chosen: dashboard.size(nil), title: L("Oggi", "Today"), visible: active) { dashboard.resize(nil, $0) }
+                SizeBar(chosen: dashboard.size(nil), shown: size, title: L("Oggi", "Today"), visible: active) { dashboard.resize(nil, $0) }
             }
         }
         .overlay(alignment: .trailing) {
@@ -79,7 +79,7 @@ struct EventTile: View {
         .opacity(dashboard.editing && !selected ? 0.7 : 1)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: active)
-        .contextMenu { if !dashboard.editing { SizeMenu(chosen: dashboard.size(nil)) { dashboard.resize(nil, $0) } } }
+        .contextMenu { if !dashboard.editing { SizeMenu(chosen: dashboard.size(nil), shown: size) { dashboard.resize(nil, $0) } } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L("Oggi", "Today"))
     }
@@ -230,6 +230,8 @@ struct TileSurface: View {
 /// a click, and close when the pointer leaves them: crossing the tile does not bring them up.
 struct SizeBar: View {
     let chosen: TileSize
+    /// What the tile has room for: outlined when it is more than the size chosen.
+    let shown: TileSize
     let title: String
     var sizes = TileSize.allCases
     /// Whether the pointer is on the tile.
@@ -270,10 +272,11 @@ struct SizeBar: View {
                     Text(size.letter).font(.system(size: 11, weight: .bold)).foregroundStyle(size == chosen ? .white : .black)
                         .frame(width: 23, height: 20)
                         .background(size == chosen ? Color.blue : .clear, in: Capsule())
+                        .overlay { if size == shown, chosen.note(shown: shown) != nil { Capsule().strokeBorder(Color.blue, lineWidth: 1.5) } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
-                .help(size.name)
+                .help([size.name, size == shown ? chosen.note(shown: shown) : nil].compactMap { $0 }.joined(separator: ". "))
                 .accessibilityLabel("\(title): \(size.name)")
                 .accessibilityAddTraits(size == chosen ? .isSelected : [])
             }
@@ -286,6 +289,7 @@ struct SizeBar: View {
 /// The same sizes in the menu of the right click.
 struct SizeMenu: View {
     let chosen: TileSize
+    let shown: TileSize
     var sizes = TileSize.allCases
     let pick: (TileSize) -> Void
     var body: some View {
@@ -293,16 +297,44 @@ struct SizeMenu: View {
             ForEach(sizes, id: \.self) { Text("\($0.letter) · \($0.name)").tag($0) }
         }
         .pickerStyle(.inline)
+        if let note = chosen.note(shown: shown) { Text(note) }
     }
 }
 
 extension TileSize {
+    /// Why a tile is bigger than the size chosen; nil when it is not.
+    func note(shown: TileSize) -> String? {
+        guard shown.step > step else { return nil }
+        return L("Ora è \(shown.letter) per riempire lo spazio libero accanto", "Now \(shown.letter), to fill the free space beside it")
+    }
+
     var name: String {
         switch self {
         case .small: return L("Piccola", "Small")
         case .medium: return L("Media", "Medium")
         case .large: return L("Grande", "Large")
         case .extra: return L("Molto grande", "Extra large")
+        }
+    }
+}
+
+/// Keeps the panel open while an edge is pulled, and a little longer: the pull can end outside the panel.
+@MainActor
+final class PullHold {
+    private(set) var on = false
+    private var ending: Task<Void, Never>?
+
+    /// A new pull cancels the end of the one before.
+    func begin() {
+        ending?.cancel()
+        on = true
+    }
+
+    func end(after delay: Duration = .seconds(2)) {
+        ending?.cancel()
+        ending = Task {
+            try? await Task.sleep(for: delay)
+            if !Task.isCancelled { on = false }
         }
     }
 }
@@ -331,7 +363,7 @@ struct EdgeGrip: View {
     private func pull() {
         let (from, shown, chosen, model, pulled, pick) = (NSEvent.mouseLocation.x, size, chosen, model, $pulled, pick)
         pulled.wrappedValue = true
-        model.pulling = true
+        model.pull.begin()
         var monitor: Any?
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { event in
             if event.type == .leftMouseDragged {
@@ -345,11 +377,7 @@ struct EdgeGrip: View {
             if let current = monitor { NSEvent.removeMonitor(current) }
             monitor = nil
             pulled.wrappedValue = false
-            // The pull can end outside the panel: time to come back before it closes.
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                model.pulling = false
-            }
+            model.pull.end()
             return event
         }
     }

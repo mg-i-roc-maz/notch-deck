@@ -6,7 +6,9 @@ import Foundation
 final class Weather: ObservableObject {
     @Published private(set) var now: Conditions?
     @Published private(set) var place = ""
+    /// With `now` still set, the weather shown is the last one received, at `updated`.
     @Published private(set) var problem: String?
+    private(set) var updated = Date.distantPast
     /// The last sunrise and sunset received, kept for when Open-Meteo cannot be reached.
     @Published private(set) var daylight: Daylight = {
         let saved = UserDefaults.standard
@@ -14,61 +16,98 @@ final class Weather: ObservableObject {
         return set > rise && rise > 0 ? Daylight(sunrise: Date(timeIntervalSince1970: rise), sunset: Date(timeIntervalSince1970: set)) : .usual()
     }()
     private let settings: Settings
-    private var lastRead = Date.distantPast
-    private var located: (city: String, latitude: Double, longitude: Double)?
+    private let fetch: (URL) async -> [String: Any]?
+    private struct Spot { let key: String, name: String, latitude: Double, longitude: Double }
+    private var located: Spot?
+    /// The city or the place last asked for, whether or not it was found.
+    private var asked = ""
+    private var next = Date.distantPast
+    private var failures = 0
+    private var reading = false
+    /// Tells the answer to the last request from a slower one before it.
+    private var request = 0
 
-    init(settings: Settings) { self.settings = settings }
+    init(settings: Settings, fetch: @escaping (URL) async -> [String: Any]? = Weather.json) {
+        self.settings = settings
+        self.fetch = fetch
+    }
 
-    private lazy var position = Position { [weak self] in self?.lastRead = .distantPast; self?.refresh(asking: false) }
+    private lazy var position = Position { [weak self] in self?.refresh(asking: false) }
 
     /// A city typed in Settings wins; otherwise the Mac's location, and the time zone's city if location is refused.
     /// - asking: whether macOS may ask for permission to read the location.
-    func refresh(asking: Bool = true) {
+    /// Every 15 minutes, or at once when the city changed; sooner after a failure, waiting longer each time.
+    func refresh(asking: Bool = true, at time: Date = Date()) {
         var city = settings.city.trimmingCharacters(in: .whitespaces)
-        if city.isEmpty, let here = position.current(asking: asking) {
-            guard Date().timeIntervalSince(lastRead) > 900 || located?.city != here.key else { return }
-            lastRead = Date()
-            located = (here.key, here.latitude, here.longitude)
-            place = here.name
-            Task { await read(here.key) }
-            return
-        }
+        let here = city.isEmpty ? position.current(asking: asking) : nil
         if city.isEmpty { city = TimeZone.current.identifier.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "" }
-        guard !city.isEmpty else { now = nil; return }
-        // Every 15 minutes, or at once when the city changed.
-        guard Date().timeIntervalSince(lastRead) > 900 || located?.city != city else { return }
-        lastRead = Date()
-        Task { await read(city) }
+        let key = here?.key ?? city
+        guard !key.isEmpty else { now = nil; return }
+        if key == asked {
+            guard !reading, time >= next else { return }
+        } else {
+            asked = key
+            failures = 0
+        }
+        reading = true
+        request += 1
+        let number = request
+        let known = here.map { Spot(key: $0.key, name: $0.name, latitude: $0.latitude, longitude: $0.longitude) }
+            ?? (located?.key == key ? located : nil)
+        Task {
+            let answer = await read(city, known, key)
+            guard number == request else { return }
+            reading = false
+            switch answer {
+            case .success(let found):
+                failures = 0
+                next = time.addingTimeInterval(900)
+                (located, place, problem, updated) = (found.spot, found.spot.name, nil, time)
+                show(found.root)
+            case .failure(let failure):
+                next = time.addingTimeInterval(min(60 * pow(2, Double(failures)), 900))
+                failures += 1
+                problem = failure.text
+                // The last weather stays, unless it is the one of another place.
+                if located?.key != key, failure.spot?.name != place { now = nil }
+            }
+        }
     }
 
-    private func read(_ city: String) async {
-        if located?.city != city {
+    private struct Failure: Error { let text: String; var spot: Spot? }
+
+    private func read(_ city: String, _ known: Spot?, _ key: String) async -> Result<(spot: Spot, root: [String: Any]), Failure> {
+        var spot = known
+        if spot == nil {
             var search = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
             search.queryItems = [.init(name: "name", value: city), .init(name: "count", value: "1"),
                                  .init(name: "language", value: isItalian ? "it" : "en")]
-            guard let root = await json(search.url!), let first = (root["results"] as? [[String: Any]])?.first,
+            guard let root = await fetch(search.url!) else { return .failure(Failure(text: Self.unavailable)) }
+            guard let first = (root["results"] as? [[String: Any]])?.first,
                   let latitude = first["latitude"] as? Double, let longitude = first["longitude"] as? Double else {
-                problem = L("Città non trovata: \(city)", "City not found: \(city)")
-                now = nil
-                return
+                return .failure(Failure(text: L("Città non trovata: \(city)", "City not found: \(city)")))
             }
-            located = (city, latitude, longitude)
-            place = first["name"] as? String ?? city
+            spot = Spot(key: key, name: first["name"] as? String ?? city, latitude: latitude, longitude: longitude)
         }
-        guard let located else { return }
+        guard let spot else { return .failure(Failure(text: Self.unavailable)) }
         var forecast = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         forecast.queryItems = [
-            .init(name: "latitude", value: "\(located.latitude)"), .init(name: "longitude", value: "\(located.longitude)"),
+            .init(name: "latitude", value: "\(spot.latitude)"), .init(name: "longitude", value: "\(spot.longitude)"),
             .init(name: "current", value: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day"),
             .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset,weather_code"),
             .init(name: "hourly", value: "temperature_2m,weather_code,is_day,precipitation_probability"), .init(name: "timeformat", value: "unixtime"),
             .init(name: "timezone", value: "auto"), .init(name: "forecast_days", value: "2"),
         ]
-        guard let root = await json(forecast.url!), let current = root["current"] as? [String: Any],
-              let daily = root["daily"] as? [String: Any] else {
-            problem = L("Meteo non disponibile", "Weather unavailable")
-            return
+        guard let root = await fetch(forecast.url!), root["current"] is [String: Any], root["daily"] is [String: Any] else {
+            return .failure(Failure(text: Self.unavailable, spot: spot))
         }
+        return .success((spot, root))
+    }
+
+    private static var unavailable: String { L("Meteo non disponibile", "Weather unavailable") }
+
+    private func show(_ root: [String: Any]) {
+        guard let current = root["current"] as? [String: Any], let daily = root["daily"] as? [String: Any] else { return }
         func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
         func numbers(_ value: Any?) -> [Double] { (value as? [Any])?.map(number) ?? [] }
         let codes = numbers(daily["weather_code"])
@@ -86,7 +125,6 @@ final class Weather: ObservableObject {
                          code: Int(number(current["weather_code"])),
                          isDay: number(current["is_day"]) == 1,
                          hours: hours(root), sunset: sunset, tomorrow: highs.count > 1 && lows.count > 1 ? (highs[1], lows[1], codes.count > 1 ? Int(codes[1]) : 3) : nil)
-        problem = nil
         // No sunrise or sunset where the sun stays up, or down, all day: the last ones are kept.
         if let rise = numbers(daily["sunrise"]).first, let set = numbers(daily["sunset"]).first, rise > 0, set > rise {
             daylight = Daylight(sunrise: Date(timeIntervalSince1970: rise), sunset: Date(timeIntervalSince1970: set))
@@ -111,7 +149,7 @@ final class Weather: ObservableObject {
         }
     }
 
-    private func json(_ url: URL) async -> [String: Any]? {
+    nonisolated static func json(_ url: URL) async -> [String: Any]? {
         let result = await send(URLRequest(url: url))
         return result.status == 200 ? result.json as? [String: Any] : nil
     }

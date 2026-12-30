@@ -349,12 +349,12 @@ private struct FilesDrag: NSViewRepresentable {
             }
             guard !items.isEmpty else { return }
             // The pointer leaves the panel with the files: it stays open until they are let go.
-            model?.pulling = true
+            model?.pull.begin()
             beginDraggingSession(with: items, event: event, source: self)
         }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
-        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { model?.pulling = false }
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { model?.pull.end() }
     }
 }
 

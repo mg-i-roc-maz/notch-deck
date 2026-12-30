@@ -135,7 +135,8 @@ final class Dashboard: ObservableObject {
     @Published private(set) var fileProblem: FileProblem?
     private let file: SavedFile<[Profile]>
     private let defaults: UserDefaults
-    private var lastAutoHour = -1
+    /// The scheduled profile last switched to, and the day its hours began.
+    private var lastWindow: (id: UUID, day: Date)?
 
     init(folder: URL = supportFolder.appendingPathComponent("NotchDeck"), defaults: UserDefaults = .standard) {
         file = SavedFile(folder.appendingPathComponent("dashboard.json"))
@@ -209,12 +210,20 @@ final class Dashboard: ObservableObject {
         set { if let index = profiles.firstIndex(where: { $0.id == newValue.id }) { profiles[index] = newValue } }
     }
 
-    /// Switches to the profile whose hours include now, once per hour so a manual choice is kept meanwhile.
-    func autoSwitch() {
-        let hour = Calendar.current.component(.hour, from: Date())
-        guard hour != lastAutoHour else { return }
-        lastAutoHour = hour
-        if let match = profiles.first(where: { $0.auto && $0.covers(hour: hour) }) { currentID = match.id }
+    /// Switches to the profile whose hours include now, once each time those hours begin, so a manual choice is kept until they end.
+    func autoSwitch(at now: Date = Date()) {
+        let calendar = Calendar.current
+        let hour = calendar.component(.hour, from: now)
+        guard let match = profiles.first(where: { $0.auto && $0.covers(hour: hour) }) else {
+            lastWindow = nil
+            return
+        }
+        var day = calendar.startOfDay(for: now)
+        // Overnight hours began yesterday.
+        if match.from > match.to, hour < match.to { day = calendar.date(byAdding: .day, value: -1, to: day) ?? day }
+        guard lastWindow?.id != match.id || lastWindow?.day != day else { return }
+        lastWindow = (match.id, day)
+        if currentID != match.id { currentID = match.id }
     }
 
     func addProfile() {
@@ -822,7 +831,7 @@ private struct TileCard: View {
                 if dashboard.editing {
                     editBadges
                 } else if sizeable {
-                    SizeBar(chosen: dashboard.size(kind), title: kind.title, sizes: Dashboard.sizes(kind), visible: active) { resize($0) }
+                    SizeBar(chosen: dashboard.size(kind), shown: size, title: kind.title, sizes: Dashboard.sizes(kind), visible: active) { resize($0) }
                 }
             }
             .overlay(alignment: .trailing) {
@@ -838,12 +847,13 @@ private struct TileCard: View {
             .contextMenu {
                 if !dashboard.editing {
                     TileExtras(kind: kind, dashboard: dashboard, focus: model.focus, runner: model.shortcuts)
-                    SizeMenu(chosen: dashboard.size(kind), sizes: Dashboard.sizes(kind)) { resize($0) }
+                    SizeMenu(chosen: dashboard.size(kind), shown: size, sizes: Dashboard.sizes(kind)) { resize($0) }
                 }
             }
             .help(dashboard.editing || open == nil ? "" : L("Apri \(kind.title)", "Open \(kind.title)"))
             .accessibilityAddTraits(dashboard.editing ? .isButton : [])
             .accessibilityHint(dashboard.editing ? L("Trascinala per spostarla, o toccala per cambiarla", "Drag it to move it, or tap it to change it") : "")
+            .accessibilityValue([dashboard.size(kind).name, dashboard.size(kind).note(shown: size)].compactMap { $0 }.joined(separator: ". "))
             .accessibilityAdjustableAction { way in
                 let step = dashboard.size(kind).step + (way == .increment ? 1 : -1)
                 if TileSize.allCases.indices.contains(step) { resize(TileSize.allCases[step]) }

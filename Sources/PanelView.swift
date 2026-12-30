@@ -92,10 +92,11 @@ struct PanelView: View {
             .background(GlassShape(shape: RoundedRectangle(cornerRadius: 28), transparency: model.settings.transparency))
             // Dropping files anywhere on the panel puts them on the shelf.
             .dropDestination(for: URL.self) { urls, _ in
+                guard model.settings.isOn(.shelf), urls.contains(where: \.isFileURL) else { return false }
                 model.shelf.add(urls)
-                if model.settings.isOn(.shelf) { model.module = .shelf }
+                model.module = .shelf
                 return true
-            } isTargeted: { model.dropTargeted = $0 }
+            } isTargeted: { model.dropTargeted = $0 && model.settings.isOn(.shelf) }
             // Above the tab bar, so the details of an event can open over it.
             .zIndex(1)
             // Floats under the panel, over the desktop, so the glass has something to refract.

@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import Combine
 import SwiftUI
 
 struct Usage: Codable {
@@ -41,14 +42,28 @@ final class ScreenTime: ObservableObject {
     private var timer: Timer?
     private var categories: [String: AppCategory] = [:]
     private var names: [String: String] = [:]
-    private let folder = supportFolder.appendingPathComponent("NotchDeck/ScreenTime")
-
+    private let folder: URL
     private let settings: Settings
+    private let front: () -> String?
+    private let idle: () -> Double
+    private var watch: AnyCancellable?
 
-    init(settings: Settings) {
+    init(settings: Settings, folder: URL = supportFolder.appendingPathComponent("NotchDeck/ScreenTime"),
+         front: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
+         idle: @escaping () -> Double = idleSeconds) {
         self.settings = settings
+        self.folder = folder
+        self.front = front
+        self.idle = idle
         usage = load(day)
-        current = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        current = front()
+        // Called just before the setting changes: the time up to now still counts when it is turned off, and none of the pause when it is back on.
+        watch = settings.$disabled.dropFirst().sink { [weak self] disabled in
+            guard let self, disabled.contains(Module.screenTime.rawValue) == settings.isOn(.screenTime) else { return }
+            account()
+            current = self.front()
+            currentSince = Date()
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -139,7 +154,7 @@ final class ScreenTime: ObservableObject {
         return result
     }
 
-    private func activated(_ bundle: String?) {
+    func activated(_ bundle: String?) {
         guard settings.isOn(.screenTime) else { return }
         account()
         guard bundle != current else { return }
@@ -149,8 +164,7 @@ final class ScreenTime: ObservableObject {
     }
 
     /// Adds the time since the last call to the foreground app, unless the Mac was idle.
-    private func account() {
-        let now = Date()
+    func account(at now: Date = Date()) {
         let elapsed = now.timeIntervalSince(lastTick)
         lastTick = now
         if dayKey(now) != day {
@@ -158,7 +172,7 @@ final class ScreenTime: ObservableObject {
             day = dayKey(now)
             usage = Usage()
         }
-        guard settings.isOn(.screenTime), let current, idleSeconds() < 120, elapsed < 120 else { return }
+        guard settings.isOn(.screenTime), let current, idle() < 120, elapsed < 120 else { return }
         usage.apps[current, default: 0] += elapsed
         save()
     }

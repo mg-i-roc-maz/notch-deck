@@ -95,7 +95,13 @@ private struct WeatherTile: View {
 
     var body: some View {
         if let now = weather.now {
-            let glance = Glance(value: "\(Int(now.temperature.rounded()))°", note: now.outlook)
+            let glance = HStack(spacing: 5) {
+                Glance(value: "\(Int(now.temperature.rounded()))°", note: now.outlook)
+                if let problem = weather.problem {
+                    let old = L("Dato delle \(timeText(weather.updated)). ", "From \(timeText(weather.updated)). ") + problem
+                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 10)).help(old).accessibilityLabel(old)
+                }
+            }
             switch size {
             case .small:
                 TileRow(kind: .weather) { glance }.help(help(now))
