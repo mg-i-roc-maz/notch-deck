@@ -147,7 +147,12 @@ final class Tasks: ObservableObject {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
-            problem = L("NotchDeck non ha accesso ai Promemoria", "NotchDeck has no access to Reminders")
+            if agenda.unasked(.reminder) {
+                agenda.ask(.reminder)
+                problem = L("Consenti l'accesso ai Promemoria, poi salva di nuovo", "Allow access to Reminders, then save again")
+            } else {
+                problem = L("NotchDeck non ha accesso ai Promemoria", "NotchDeck has no access to Reminders")
+            }
             return false
         }
         guard let list = store.defaultCalendarForNewReminders() else {
@@ -200,7 +205,7 @@ final class Tasks: ObservableObject {
         do {
             try remove()
             problem = nil
-            agenda.reload()
+            agenda.reload(events: false)
         } catch {
             Log.failed(.sync, "Reminder not removed", error)
             problem = error.localizedDescription
@@ -255,7 +260,7 @@ final class Tasks: ObservableObject {
         do {
             try store.save(reminder, commit: true)
             problem = nil
-            agenda.reload()
+            agenda.reload(events: false)
             return true
         } catch {
             Log.failed(.sync, "Reminder not saved", error)

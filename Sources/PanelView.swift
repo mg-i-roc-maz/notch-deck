@@ -74,10 +74,14 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 10) {
             VStack(spacing: 10) {
-                SectionBar(model: model)
-                content.environment(\.titleAbove, true)
-                    .frame(minHeight: model.current == .today ? nil : 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
-                UpdateRow(updater: model.updater, capture: model.capture)
+                if model.introducing {
+                    WelcomeView(settings: model.settings, finish: model.endIntroduction)
+                } else {
+                    SectionBar(model: model)
+                    content.environment(\.titleAbove, true)
+                        .frame(minHeight: model.current == .today ? nil : 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
+                    UpdateRow(updater: model.updater, capture: model.capture)
+                }
             }
             .padding(16)
             .overlay(alignment: .bottomLeading) { CaptureTip(model: model, capture: model.capture).padding(12) }
@@ -92,7 +96,7 @@ struct PanelView: View {
             .background(GlassShape(shape: RoundedRectangle(cornerRadius: 28), transparency: model.settings.transparency))
             // Dropping files anywhere on the panel puts them on the shelf.
             .dropDestination(for: URL.self) { urls, _ in
-                guard model.settings.isOn(.shelf), urls.contains(where: \.isFileURL) else { return false }
+                guard !model.introducing, model.settings.isOn(.shelf), urls.contains(where: \.isFileURL) else { return false }
                 model.shelf.add(urls)
                 model.module = .shelf
                 return true
@@ -100,7 +104,7 @@ struct PanelView: View {
             // Above the tab bar, so the details of an event can open over it.
             .zIndex(1)
             // Floats under the panel, over the desktop, so the glass has something to refract.
-            TabBar(model: model)
+            if !model.introducing { TabBar(model: model) }
         }
         .padding(.bottom, 14)
         .frame(width: PanelController.width)
@@ -134,7 +138,7 @@ struct PanelView: View {
         case .screenTime: ScreenTimeView(screenTime: model.screenTime)
         case .system: SystemView(system: model.system, disk: model.disk, memory: model.memory)
         case .dev: DevView(terminals: model.terminals, hosts: model.hosts, vpn: model.vpn, limits: model.limits)
-        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard, agenda: model.agenda, health: model.health, mail: model.mail, clipboard: model.clipboard)
+        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard, agenda: model.agenda, health: model.health, mail: model.mail, clipboard: model.clipboard) { model.introducing = true }
         }
     }
 }
@@ -427,6 +431,7 @@ struct UpdateRow: View {
             case .upToDate: Muted(L("Sei aggiornato", "You are up to date"))
             case .failed(let text): Muted(text)
             case .idle:
+                if let version = updater.undone { Muted(L("La \(version) non si è avviata: è tornata la versione di prima", "\(version) did not start: the previous version is back")) }
                 if let release = updater.available {
                     Muted(L("Disponibile la versione \(release.version)", "Version \(release.version) is available"))
                     Chip(title: L("Aggiorna e riavvia", "Update and restart"), color: .blue) { updater.install() }

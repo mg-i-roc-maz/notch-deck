@@ -168,6 +168,11 @@ struct EventTile: View {
             return Face(top: greeting(now), title: L("Calendario non accessibile", "No access to Calendar"),
                         detail: L("Consenti l'accesso per vedere le riunioni", "Allow it to see your meetings"), opens: .calendar)
         }
+        if agenda.unasked(.event), settings.isOn(.calendar) {
+            return Face(top: greeting(now), title: L("Vedi qui le riunioni", "See your meetings here"),
+                        detail: L("macOS ti chiederà l'accesso al Calendario", "macOS will ask for access to Calendar"),
+                        acts: [Act(title: L("Mostra", "Show"), symbol: "calendar", main: true) { agenda.ask(.event) }], opens: .calendar)
+        }
         let words = rest(now)
         return Face(top: greeting(now), title: words.title, detail: words.detail, opens: .calendar)
     }

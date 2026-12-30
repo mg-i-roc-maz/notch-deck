@@ -38,7 +38,10 @@ final class Model: ObservableObject {
     /// Keeps the panel open while a task, a VPN login or a hosts change is being written, files are being shared or a translation is on its way.
     var keepOpen: Bool { writingTodo || pull.on || shelf.busy || languageTools.busy || vpn.loginDraft || hosts.draft || hosts.busy || hosts.flushing || (capture.open && !capture.text.isEmpty) }
 
-    let settings = Settings()
+    /// First, before the others save anything: it looks for traces of an earlier version.
+    let settings = Settings(firstRun: Settings.isFirstRun())
+    /// The introduction, in place of the sections.
+    @Published var introducing = false
     let capture = Capture()
     let agenda = Agenda()
     let focus = FocusTimer()
@@ -73,6 +76,7 @@ final class Model: ObservableObject {
     private var hourly: Timer?
 
     init() {
+        introducing = settings.firstRun
         // Starts the break and eye timers at launch. A focus session keeps the reminders for its end.
         health.quiet = { [weak self] in self?.focus.running ?? false }
         _ = screenTime
@@ -108,6 +112,15 @@ final class Model: ObservableObject {
         return last.flatMap { on.contains($0) ? $0 : nil } ?? on.first
     }
 
+    func endIntroduction() {
+        if settings.firstRun {
+            dashboard.leaveOut(Set(Module.allCases.filter { !settings.isOn($0) }))
+            settings.endFirstRun()
+        }
+        introducing = false
+        refresh()
+    }
+
     /// Data is refreshed only while the panel is on screen.
     func opened() {
         // A new reminder waiting: the notch opens on it, once.
@@ -136,9 +149,12 @@ final class Model: ObservableObject {
     func refresh() {
         // Before anything is read: every section follows the accounts of the profile.
         dashboard.autoSwitch()
+        // The sections are chosen before any of them asks for something.
+        guard !introducing else { return }
         switch current {
         case .today:
             let slots = dashboard.current.slots
+            // The tiles offer to ask for what they miss.
             agenda.refresh(reminders: needsReminders)
             system.refresh()
             if slots.contains(.weather) { weather.refresh() } else { weather.refreshSky() }
@@ -149,10 +165,12 @@ final class Model: ObservableObject {
             if slots.contains(.dev) {
                 refreshDev()
             }
-        case .calendar, .day:
-            agenda.refresh()
+        case .calendar:
+            agenda.refresh(ask: [.event])
+        case .day:
+            agenda.refresh(ask: Set((settings.dayEvents ? [.event] : []) + (settings.dayReminders ? [.reminder] : [])))
         case .todo:
-            agenda.refresh()
+            agenda.refresh(ask: [.reminder])
             tasks.expire()
         case .system:
             system.refresh()
@@ -174,7 +192,7 @@ final class Model: ObservableObject {
         if rhythm.due("vpn", every: vpn.connections.contains { $0.state == .changing } ? 2 : 4) { vpn.refresh() }
     }
 
-    /// Asks for Reminders only when a module that shows them is on.
+    /// Reads Reminders only when a module that shows them is on.
     private var needsReminders: Bool {
         [.calendar, .todo, .day].contains { settings.isOn($0) } || dashboard.current.slots.contains(.reminders)
     }

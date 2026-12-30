@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.model.module = .health
             self.controller.openFromMenu()
         }
+        // Next turn of the run loop, once the menu bar icon has its place.
+        if model.introducing { DispatchQueue.main.async { self.controller.introduce() } }
+        Updater.started()
     }
 
     func applicationWillTerminate(_ notification: Notification) { VPN.forgetHanded() }

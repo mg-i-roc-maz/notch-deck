@@ -281,7 +281,7 @@ final class Health: ObservableObject {
         let ready = Nudge.allCases.filter { settings.minutes(for: $0) > 0 && !pending.contains($0) && due($0) <= now }
         guard let nudge = ready.min(by: { due($0) < due($1) }) else { return }
         if settings.nudgeQuietInMeetings {
-            if EKEventStore.authorizationStatus(for: .event) == .fullAccess { agenda.refresh(ask: false, reminders: false) }
+            if EKEventStore.authorizationStatus(for: .event) == .fullAccess { agenda.refresh(reminders: false) }
             if agenda.inMeeting { return }
         }
         // One at a time: the others follow on the next ticks.

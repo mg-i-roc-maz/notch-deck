@@ -58,9 +58,9 @@ func testProfiles() {
 @MainActor
 func testAgenda() {
     let agenda = Agenda()
-    agenda.reload(ask: false, reminders: false)
+    agenda.reload(reminders: false)
     precondition(!agenda.stale(.event) && agenda.stale(.reminder))
-    agenda.refresh(ask: false)
+    agenda.refresh()
     precondition(!agenda.stale(.reminder))
     print("Agenda ok")
 }

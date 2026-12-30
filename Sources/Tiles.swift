@@ -75,6 +75,10 @@ private struct TodoTile: View {
         let overdue = today.filter(\.overdue).count
         if agenda.remindersDenied {
             Small(L("Promemoria non accessibili", "No access to Reminders"))
+        } else if agenda.unasked(.reminder) {
+            Button { agenda.ask(.reminder) } label: { Small(L("Mostra i promemoria", "Show reminders")).contentShape(Rectangle()) }
+                .buttonStyle(PressStyle())
+                .help(L("macOS ti chiederà l'accesso ai Promemoria", "macOS will ask for access to Reminders"))
         } else if today.isEmpty {
             AllGood(text: L("Tutto fatto", "All done"))
         } else if overdue > 0 {
@@ -100,6 +104,11 @@ private struct WeatherTile: View {
                 if let problem = weather.problem {
                     let old = L("Dato delle \(timeText(weather.updated)). ", "From \(timeText(weather.updated)). ") + problem
                     Image(systemName: "clock.arrow.circlepath").font(.system(size: 10)).help(old).accessibilityLabel(old)
+                }
+                if weather.offersPlace {
+                    let offer = L("Ora: \(weather.place). Usa la posizione di questo Mac", "Now: \(weather.place). Use this Mac's location")
+                    Button(action: weather.usePlace) { Image(systemName: "location").font(.system(size: 10)).contentShape(Rectangle()) }
+                        .buttonStyle(PressStyle()).help(offer).accessibilityLabel(offer)
                 }
             }
             switch size {

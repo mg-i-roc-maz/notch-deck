@@ -190,8 +190,15 @@ final class PanelController {
         open(on: target)
     }
 
+    /// At the first launch, with the keyboard ready.
+    func introduce() {
+        openFromMenu()
+        panel.makeKey()
+    }
+
     /// The shortcut: opens the panel on the quick tip, ready to type; pressed again it goes away.
     func toggleCapture() {
+        guard !model.introducing else { return introduce() }
         if model.shown, model.capture.open { return model.capture.dismiss() }
         let wasOpen = model.shown
         if !wasOpen {
@@ -207,6 +214,7 @@ final class PanelController {
 
     /// The shortcut: opens the panel on the clipboard history, ready to search; pressed again it goes away.
     func toggleClipboard() {
+        guard !model.introducing else { return introduce() }
         if model.shown, model.current == .clipboard, model.clipboard.fromShortcut { return close() }
         if !model.shown {
             guard let target = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
