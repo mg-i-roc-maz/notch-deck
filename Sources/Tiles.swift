@@ -13,6 +13,7 @@ struct TileBody: View {
         case .reminders: TodoTile(model: model, agenda: model.agenda, size: size)
         case .weather: WeatherTile(weather: model.weather, size: size)
         case .mail: MailTile(mail: model.mail, size: size)
+        case .timeMachine: TimeMachineTile(backup: model.backup, size: size)
         case .limits: LimitsTile(limits: model.limits, size: size)
         case .dev: DevTile(vpn: model.vpn, hosts: model.hosts, terminals: model.terminals, size: size)
         case .screenTime: ScreenTimeTile(screenTime: model.screenTime, size: size)

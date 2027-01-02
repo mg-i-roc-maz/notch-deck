@@ -3,7 +3,7 @@ import SwiftUI
 
 enum WidgetKind: String, Codable, CaseIterable, Identifiable {
     case events, reminders, weather, water, limits, dev, screenTime, system, nowPlaying, shelf, pomodoro, note,
-         launcher, shortcuts, quickActions, quote, mirror, mail,
+         launcher, shortcuts, quickActions, quote, mirror, mail, timeMachine,
          launcherWide, dayProgress, empty
     var id: String { rawValue }
 
@@ -33,6 +33,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .quote: return L("Citazione", "Quote")
         case .mirror: return L("Specchio", "Mirror")
         case .mail: return "Mail"
+        case .timeMachine: return "Time Machine"
         case .dayProgress: return L("Avanzamento giornata", "Day progress")
         case .empty: return L("Vuoto", "Empty")
         }
@@ -58,6 +59,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .quote: return "quote.opening"
         case .mirror: return "person.crop.square"
         case .mail: return "envelope.fill"
+        case .timeMachine: return "clock.arrow.circlepath"
         case .dayProgress: return "sun.max"
         case .empty: return "square.dashed"
         }

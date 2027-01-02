@@ -61,6 +61,7 @@ final class Model: ObservableObject {
     /// Created at launch so Keep awake comes back after a restart.
     let quickActions = QuickActions()
     let mail = Mail()
+    let backup = TimeMachine()
     let shortcuts = Shortcuts()
     lazy var weather = Weather(settings: settings)
     lazy var tasks = Tasks(agenda: agenda, settings: settings)
@@ -160,6 +161,7 @@ final class Model: ObservableObject {
             if slots.contains(.weather) { weather.refresh() } else { weather.refreshSky() }
             if slots.contains(.nowPlaying) { media.refresh() }
             if slots.contains(.mail) { mail.refresh() }
+            if slots.contains(.timeMachine), rhythm.due("backup", every: backup.busy ? 2 : 10) { backup.refresh() }
             if slots.contains(.limits) { limits.refresh() }
             if slots.contains(.quickActions) { quickActions.refresh() }
             if slots.contains(.dev) {
