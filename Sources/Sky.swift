@@ -154,6 +154,7 @@ extension WidgetKind {
         case .quickActions: return (0xa8d8c8, 0x2a7560)
         case .mirror: return (0x9fd4e8, 0x2b7089)
         case .mail: return (0x9ed0ff, 0x2a66b8)
+        case .timeMachine: return (0xc4e08a, 0x5a741b)
         case .quote, .dayProgress, .empty: return (0xd0d4dc, 0x535a68)
         }
     }

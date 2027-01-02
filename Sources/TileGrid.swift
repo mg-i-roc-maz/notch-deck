@@ -163,6 +163,7 @@ private struct TileCard: View {
     case .weather: return { openApp("com.apple.weather") }
     case .nowPlaying: return { if model.media.track != nil { model.media.openPlayer() } }
     case .mail: return { model.mail.open() }
+    case .timeMachine: return { model.backup.openSettings() }
     default: return nil
     }
 }

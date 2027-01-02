@@ -2,6 +2,11 @@
 
 Le versioni di NotchDeck, dalla più recente. Il testo di ogni versione compare anche nella sua [release](https://github.com/mg-i-roc-maz/notch-deck/releases). I numeri tra parentesi sono le pull request, con tutti i dettagli.
 
+## 0.51
+
+- **Tile Time Machine**: da quanto tempo è stato fatto l'ultimo backup, lo spazio sul disco e il pulsante per farne uno subito. Durante un backup mostra a che punto è. Dopo 3 giorni senza backup avvisa in giallo; in XL si vedono gli ultimi 7 giorni. Si aggiunge da Personalizza.
+- Le date dei backup richiedono l'Accesso completo al disco: la tile lo spiega e apre le impostazioni.
+
 ## 0.50
 
 - **Introduzione al primo avvio**: come si apre il pannello, le scorciatoie e la scelta delle sezioni. Si può saltare e rivedere dalle Impostazioni; chi aggiorna non la vede.
